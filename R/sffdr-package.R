@@ -11,7 +11,7 @@
 #' @section Main Functions:
 #' \describe{
 #'   \item{\code{\link{pi0_model}}}{Build spline model for functional pi0 with adaptive knot selection}
-#'   \item{\code{\link{fpi0est}}}{Estimate functional pi0 using GLM with constrained binomial}
+#'   \item{\code{\link{fpi0est}}}{Estimate the functional pi0}
 #'   \item{\code{\link{sffdr}}}{Compute functional p-values, q-values, and local FDRs}
 #'   \item{\code{\link{plot.sffdr}}}{Visualize sfFDR results}
 #' }
@@ -20,7 +20,7 @@
 #' \enumerate{
 #'   \item Prepare informative variables (i.e., p-values from related GWAS)
 #'   \item Build functional pi0 model: \code{mpi0 <- pi0_model(z)}
-#'   \item Estimate functional pi0: \code{fpi0 <- fpi0est(p, z = mpi0$zt, pi0_model = mpi0$fmod)}
+#'   \item Estimate functional pi0: \code{fpi0 <- fpi0est(p, mpi0)}
 #'   \item Apply sfFDR: \code{sffdr_out <- sffdr(p, fpi0 = fpi0$fpi0)}
 #'   \item Visualize: \code{plot(sffdr_out)}
 #' }

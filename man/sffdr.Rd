@@ -52,27 +52,29 @@ among 1/4, 1/2, 1, 2 and 4 times that window by the held-out
 log-likelihood of the tail (p < 0.023) on the left-out folds, kept as the
 attribute \code{"nn"} of the result.}
 
-\item{monotone}{Logical; if TRUE, enforces monotonicity of the estimated density with respect to p-values within bins of the surrogate variable. Default is TRUE.}
+\item{monotone}{Logical; if TRUE, enforces monotonicity of the estimated density with respect to p-values within bins of the surrogate variable. Default is TRUE.
+With \code{folds}, the running minimum is always used, and so \code{monotone = FALSE} and \code{monotone_method = "pava"} are not used (a warning is given).}
 
 \item{monotone_method}{Character; method for enforcing monotonicity. Options are "min" (running minimum) or "pava" (Pool Adjacent Violators Algorithm). Default is "min".
 We do not recommend "pava" for GWAS data sets due to LD, but it may be better for expression data.}
 
 \item{fp_ties}{Logical; whether to break ties in functional p-values using the
-original p-value ordering. Default is TRUE.}
+original p-value ordering. Default is TRUE. Not used with \code{folds}.}
 
 \item{seed}{Integer; random seed for reproducibility of rank tie-breaking,
 the jitter and the null downsampling in the density fit. Default is 2026.}
 
 \item{keep_fit}{Logical; if TRUE, the fitted density surface and the
 surrogate bins are kept in the result (element \code{fit}). Default is
-FALSE; it does not change any other element of the result.}
+FALSE; it does not change any other element of the result. Note that
+no density is fitted for a constant \code{fpi0} without a
+\code{surrogate} (see Details).}
 
 \item{folds}{Optional vector of fold labels (e.g., chromosomes), one per SNP.
 If given, the density's tail (p < 0.1) is refitted leave-one-fold-out and
 each SNP is scored on the fit that did not see its fold; \code{fpvalues} are then calibrated
 when the number of effective tests is much smaller than the number of
-SNPs. Default is NULL (no cross-fitting; output identical to earlier
-versions).}
+SNPs. Default is NULL (no cross-fitting).}
 
 \item{nfolds}{Optional integer; with \code{folds}, the number of folds to
 use: the labels are grouped into \code{nfolds} folds of similar size,
@@ -140,6 +142,29 @@ association, so their place is the functional pi0 model, as a covariate
 \code{\link{pi0_model}} and \code{\link{fpi0est}} in place of an LD-pruned
 training set.
 
+LD and the functional pi0:
+In GWAS, SNPs are often correlated due to linkage disequilibrium (LD). We
+recommend estimating the functional pi0 using LD-independent SNPs
+(\code{indep_snps} in \code{\link{pi0_model}} and \code{\link{fpi0est}})
+and cross-fitting the density by chromosome (\code{folds}). Alternatively,
+the functional pi0 can be estimated in the same folds
+(\code{fpi0est(folds = )}), where the functional pi0 of each chromosome is
+estimated from the other chromosomes. If the functional pi0 model is fitted
+once using all SNPs, a large LD block with small p-values can be mistaken
+for enrichment, and the entire block may then be significant.
+
+Constant functional pi0:
+If \code{fpi0} is constant and no \code{surrogate} is specified, there is
+no information to reorder the tests. Thus, the functional p-values are the
+p-values, and the functional q-values and local FDRs are those of
+\code{\link[qvalue]{qvalue}} at that pi0.
+
+Normalization:
+The density in each surrogate bin is normalized to integrate to one over the
+p-values before monotonicity is enforced. Note that the fitted density does
+not integrate to one at the two ends of the surrogate variable, and versions
+before 1.3.0 did not apply this normalization.
+
 Perfect-LD copies:
 SNPs with identical p-values are copies of one signal (perfect LD). Each
 set of copies contributes one point to the density fit, and the density is
@@ -160,6 +185,11 @@ relative to null SNPs. This happens when there is strong prior evidence (fpi0) o
 being non-null. Thus, users should also consider flfdr (and fqvalues) alongside fpvalues
 when assessing individual SNP evidence. SNPs with flfdr > 0.5 should
 be interpreted cautiously regardless of their functional p-value.
+Note that the functional p-values control the type I error rate across all
+tests, and not within values of the surrogate variable. Thus, for a trait
+with little or no signal, noise in the estimated density determines which
+surrogate bins are ranked first, and significant tests below genome-wide
+significance can concentrate at the two ends of the surrogate variable.
 
 Cross-fitting: when the number of effective tests is much smaller than the
 number of SNPs (e.g., imputed data), set \code{folds} to the chromosome
@@ -174,7 +204,10 @@ unless \code{surrogate} is given, its surrogate rank (the tail is refitted
 on those ranks, the bulk is one fit on the global model's). A SNP beyond
 the smallest p-value of the other folds, where the fit has no data, is
 ranked by its own p-value:
-its bin's local FDR at that edge, falling in proportion to p.
+its bin's local FDR at that edge, falling in proportion to p. The local FDR
+returned for such a SNP is its bin's local FDR at that edge. The functional
+q-values are calculated from the cross-fitted functional p-values using
+\code{\link[qvalue]{qvalue}}.
 }
 \examples{
 \dontrun{

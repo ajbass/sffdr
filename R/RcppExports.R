@@ -27,15 +27,19 @@ monoSmooth_pava <- function(pvalue, density, group) {
     .Call(`_sffdr_monoSmooth_pava`, pvalue, density, group)
 }
 
-.v_grid <- function(L, s, cg, W, credit) {
-    .Call(`_sffdr_v_grid`, L, s, cg, W, credit)
+.v_grid <- function(L, U, s, cg, W) {
+    .Call(`_sffdr_v_grid`, L, U, s, cg, W)
 }
 
-.v_exact <- function(L, s, c, p, own, W, credit) {
-    .Call(`_sffdr_v_exact`, L, s, c, p, own, W, credit)
+.v_exact <- function(L, U, s, c, p, own, W) {
+    .Call(`_sffdr_v_exact`, L, U, s, c, p, own, W)
 }
 
-.v_own <- function(L, s, cg, i, w, c, p, own, W, a1, top, credit, v) {
-    .Call(`_sffdr_v_own`, L, s, cg, i, w, c, p, own, W, a1, top, credit, v)
+.v_own <- function(L, U, s, cg, i, w, c, p, own, W, a1, top, v) {
+    .Call(`_sffdr_v_own`, L, U, s, cg, i, w, c, p, own, W, a1, top, v)
+}
+
+.wcrossprod <- function(H, w) {
+    .Call(`_sffdr_wcrossprod`, H, w)
 }
 

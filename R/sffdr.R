@@ -39,6 +39,29 @@
 #' \code{\link{pi0_model}} and \code{\link{fpi0est}} in place of an LD-pruned
 #' training set.
 #'
+#' LD and the functional pi0:
+#' In GWAS, SNPs are often correlated due to linkage disequilibrium (LD). We
+#' recommend estimating the functional pi0 using LD-independent SNPs
+#' (\code{indep_snps} in \code{\link{pi0_model}} and \code{\link{fpi0est}})
+#' and cross-fitting the density by chromosome (\code{folds}). Alternatively,
+#' the functional pi0 can be estimated in the same folds
+#' (\code{fpi0est(folds = )}), where the functional pi0 of each chromosome is
+#' estimated from the other chromosomes. If the functional pi0 model is fitted
+#' once using all SNPs, a large LD block with small p-values can be mistaken
+#' for enrichment, and the entire block may then be significant.
+#'
+#' Constant functional pi0:
+#' If \code{fpi0} is constant and no \code{surrogate} is specified, there is
+#' no information to reorder the tests. Thus, the functional p-values are the
+#' p-values, and the functional q-values and local FDRs are those of
+#' \code{\link[qvalue]{qvalue}} at that pi0.
+#'
+#' Normalization:
+#' The density in each surrogate bin is normalized to integrate to one over the
+#' p-values before monotonicity is enforced. Note that the fitted density does
+#' not integrate to one at the two ends of the surrogate variable, and versions
+#' before 1.3.0 did not apply this normalization.
+#'
 #' Perfect-LD copies:
 #' SNPs with identical p-values are copies of one signal (perfect LD). Each
 #' set of copies contributes one point to the density fit, and the density is
@@ -59,6 +82,11 @@
 #' being non-null. Thus, users should also consider flfdr (and fqvalues) alongside fpvalues
 #' when assessing individual SNP evidence. SNPs with flfdr > 0.5 should
 #' be interpreted cautiously regardless of their functional p-value.
+#' Note that the functional p-values control the type I error rate across all
+#' tests, and not within values of the surrogate variable. Thus, for a trait
+#' with little or no signal, noise in the estimated density determines which
+#' surrogate bins are ranked first, and significant tests below genome-wide
+#' significance can concentrate at the two ends of the surrogate variable.
 #'
 #' Cross-fitting: when the number of effective tests is much smaller than the
 #' number of SNPs (e.g., imputed data), set \code{folds} to the chromosome
@@ -73,7 +101,10 @@
 #' on those ranks, the bulk is one fit on the global model's). A SNP beyond
 #' the smallest p-value of the other folds, where the fit has no data, is
 #' ranked by its own p-value:
-#' its bin's local FDR at that edge, falling in proportion to p.
+#' its bin's local FDR at that edge, falling in proportion to p. The local FDR
+#' returned for such a SNP is its bin's local FDR at that edge. The functional
+#' q-values are calculated from the cross-fitted functional p-values using
+#' \code{\link[qvalue]{qvalue}}.
 #'
 #' @param p.value Numeric vector of p-values to analyze, in [0, 1]. Exact
 #'   zeros are clamped to the smallest positive double with a warning;
@@ -98,21 +129,23 @@
 #'   log-likelihood of the tail (p < 0.023) on the left-out folds, kept as the
 #'   attribute \code{"nn"} of the result.
 #' @param monotone Logical; if TRUE, enforces monotonicity of the estimated density with respect to p-values within bins of the surrogate variable. Default is TRUE.
+#'   With \code{folds}, the running minimum is always used, and so \code{monotone = FALSE} and \code{monotone_method = "pava"} are not used (a warning is given).
 #' @param monotone_method Character; method for enforcing monotonicity. Options are "min" (running minimum) or "pava" (Pool Adjacent Violators Algorithm). Default is "min".
 #'   We do not recommend "pava" for GWAS data sets due to LD, but it may be better for expression data.
 #' @param fp_ties Logical; whether to break ties in functional p-values using the
-#'   original p-value ordering. Default is TRUE.
+#'   original p-value ordering. Default is TRUE. Not used with \code{folds}.
 #' @param seed Integer; random seed for reproducibility of rank tie-breaking,
 #'   the jitter and the null downsampling in the density fit. Default is 2026.
 #' @param keep_fit Logical; if TRUE, the fitted density surface and the
 #'   surrogate bins are kept in the result (element \code{fit}). Default is
-#'   FALSE; it does not change any other element of the result.
+#'   FALSE; it does not change any other element of the result. Note that
+#'   no density is fitted for a constant \code{fpi0} without a
+#'   \code{surrogate} (see Details).
 #' @param folds Optional vector of fold labels (e.g., chromosomes), one per SNP.
 #'   If given, the density's tail (p < 0.1) is refitted leave-one-fold-out and
 #'   each SNP is scored on the fit that did not see its fold; \code{fpvalues} are then calibrated
 #'   when the number of effective tests is much smaller than the number of
-#'   SNPs. Default is NULL (no cross-fitting; output identical to earlier
-#'   versions).
+#'   SNPs. Default is NULL (no cross-fitting).
 #' @param nfolds Optional integer; with \code{folds}, the number of folds to
 #'   use: the labels are grouped into \code{nfolds} folds of similar size,
 #'   whole labels (chromosomes) kept together. Default is NULL (one fold per
@@ -207,6 +240,7 @@ sffdr <- function(
   if (!is.null(seed)) {
     withr::local_seed(seed)
   }
+  cl <- match.call()
 
   # Input validation
   n <- length(p.value)
@@ -285,12 +319,24 @@ sffdr <- function(
 
   surrogate_var <- if (is.null(surrogate)) fpi0_valid else surrogate[valid]
 
+  # A constant functional pi0 with no surrogate variable has no information to
+  # reorder the tests, and so the functional p-values are the p-values
+  flat <- .is_constant(fpi0_valid) && .is_constant(surrogate_var)
+  if (flat && is.null(folds)) return(.flat_out(cl, p.value, fpi0, valid, verbose = verbose))
+
   # Cross-fit by fold (Liley and Wallace 2021)
   if (!is.null(folds)) {
     if (length(folds) != n) stop("'folds' must have one label per SNP.")
     if (!is.null(nfolds)) folds <- .group_folds(folds, nfolds)
     if (!is.null(pi0_folds) && !identical(as.vector(pi0_folds$labels), as.vector(folds))) {
       stop("'fpi0' was estimated in other folds: give sffdr() the 'folds' and 'nfolds' given to fpi0est().")
+    }
+    if (flat) return(.flat_out(cl, p.value, fpi0, valid, folds = folds, verbose = verbose))
+    if (!monotone || monotone_method != "min") {
+      warning(
+        "sffdr: 'monotone' and 'monotone_method' are not used with 'folds'. ",
+        "The cross-fitted density always uses the running minimum."
+      )
     }
     if (verbose) message("  Cross-fitting by fold...")
     sv <- NULL
@@ -299,7 +345,7 @@ sffdr <- function(
                                              pi0_folds = pi0_folds, ...)
     cv <- .sffdr_cross(p.value, fpi0, sv, folds, ncores = ncores, verbose = verbose, seed = seed, nn = if (is.null(nn_cv)) nn else nn_cv, epsilon = epsilon,
                        pi0_folds = pi0_folds, ...)
-    cv <- .merge_folds(list(cv), p.value, fp_ties = fp_ties)
+    cv <- .merge_folds(list(cv), p.value)
     if (verbose) { message("  Done."); message("==================================================") }
     return(structure(list(call = match.call(), pvalues = p.value, fpvalues = cv$fpvalues, fqvalues = cv$fqvalues,
                           flfdr = cv$flfdr, fpi0 = fpi0, fx = cv$fx, folds = folds), class = "sffdr", nn = nn_cv))
@@ -338,6 +384,11 @@ sffdr <- function(
   )
   fx_valid <- pmax(kd$fx, .Machine$double.xmin)
 
+  # Normalize the density within each surrogate bin (~1,000 SNPs per bin)
+  n_bins <- as.integer(max(10, min(1000, floor(n_valid / 1000))))
+  groups <- as.integer(cut(z, breaks = n_bins, labels = FALSE))
+  fx_valid <- fx_valid / .bin_areas(attr(kd, "lfit"), z, groups, p_min = min(p_valid))[groups]
+
   if (monotone) {
     if (verbose) {
       msg <- sprintf(
@@ -347,9 +398,6 @@ sffdr <- function(
       message(msg)
     }
 
-    # Target ~1,000 SNPs per bin
-    n_bins <- as.integer(max(10, min(1000, floor(n_valid / 1000))))
-
     if (verbose) {
       message(sprintf(
         "    Dividing data into %d conditional surrogate bins...",
@@ -357,7 +405,6 @@ sffdr <- function(
       ))
     }
 
-    groups <- as.integer(cut(z, breaks = n_bins, labels = FALSE))
     ord <- order(groups, p_valid)
 
     # Route to the appropriate C++ engine based on user choice
@@ -427,10 +474,6 @@ sffdr <- function(
 
   # The fitted surface and the surrogate bins (keep_fit)
   if (keep_fit) {
-    if (!monotone) {
-      n_bins <- as.integer(max(10, min(1000, floor(n_valid / 1000))))
-      groups <- as.integer(cut(z, breaks = n_bins, labels = FALSE))
-    }
     out$fit <- list(
       lfit = attr(kd, "lfit"),
       z = z,
@@ -445,6 +488,24 @@ sffdr <- function(
     )
   }
 
+  structure(out, class = "sffdr")
+}
+
+## Standard analysis for a constant functional pi0 and no surrogate variable:
+## the functional p-values are the p-values
+.is_constant <- function(x) length(x) > 0L && all(x == x[1L])
+.flat_sffdr <- function(p, pi0) {
+  fq <- tryCatch(qvalue::qvalue(p, pi0 = pi0, lfdr.out = FALSE)$qvalues,
+                 error = function(e) pmin(pi0 * stats::p.adjust(p, method = "BH"), 1))
+  lfdr <- tryCatch(qvalue::lfdr(p, pi0 = pi0), error = function(e) rep(NA_real_, length(p)))
+  list(fp = p, fq = fq, lfdr = lfdr, fx = pi0 / pmax(lfdr, .Machine$double.xmin))
+}
+.flat_out <- function(cl, p.value, fpi0, valid, folds = NULL, verbose = FALSE) {
+  fl <- .flat_sffdr(p.value[valid], fpi0[valid][1L])
+  full <- function(x) { out <- rep(NA_real_, length(p.value)); out[valid] <- x; out }
+  if (verbose) { message("  Done."); message("==================================================") }
+  out <- list(call = cl, pvalues = p.value, fpvalues = full(fl$fp), fqvalues = full(fl$fq), flfdr = full(fl$lfdr), fpi0 = fpi0, fx = full(fl$fx))
+  if (!is.null(folds)) out$folds <- folds
   structure(out, class = "sffdr")
 }
 

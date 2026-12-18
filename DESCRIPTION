@@ -1,7 +1,7 @@
 Package: sffdr
 Type: Package
 Title: Surrogate Functional False Discovery Rates for Genome-Wide Association Studies
-Version: 1.2.5
+Version: 1.3.0
 Authors@R: c(person("Andrew", "Bass", email ="ajb785@miami.edu", role = c("aut", "cre")),
              person("Chris", "Wallace", email ="chris.wallace@cam.ac.uk", role = c("aut")))
 Maintainer: Andrew Bass <ajb785@miami.edu>
@@ -27,5 +27,6 @@ LinkingTo:
 Suggests: 
     testthat (>= 3.0.0),
     knitr,
-    rmarkdown
+    rmarkdown,
+    mgcv
 RoxygenNote: 7.3.3

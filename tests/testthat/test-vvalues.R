@@ -23,8 +23,8 @@ test_that("keep_fit keeps the fit and changes nothing else", {
 })
 
 test_that("the model-form functional p-value is the p-value under an uninformative surrogate", {
-  d <- sim()
-  fit <- sffdr(d$p, rep(0.9, length(d$p)), keep_fit = TRUE, verbose = FALSE)
+  d <- sim(); set.seed(1); s <- runif(length(d$p))                      # (a constant fpi0 alone returns the p-values without a fit)
+  fit <- sffdr(d$p, rep(0.9, length(d$p)), surrogate = s, keep_fit = TRUE, verbose = FALSE)
   v <- sffdr:::vvalues(fit)
   expect_length(v, length(d$p)); expect_false(anyNA(v))
   top <- d$p <= 1e-3
@@ -32,12 +32,13 @@ test_that("the model-form functional p-value is the p-value under an uninformati
   expect_lt(max(abs(log10(v[top] / d$p[top]))), log10(2))
   lex <- integer(length(v)); lex[order(fit$flfdr, d$p)] <- seq_along(v)              # the order of the regions: lfdr, then p
   expect_gt(cor(rank(v), lex), 0.999)
-  expect_error(sffdr:::vvalues(sffdr(d$p, rep(0.9, length(d$p)), verbose = FALSE)), "keep_fit")
+  expect_error(sffdr:::vvalues(sffdr(d$p, rep(0.9, length(d$p)), surrogate = s, verbose = FALSE)), "keep_fit")
+  expect_null(sffdr(d$p, rep(0.9, length(d$p)), keep_fit = TRUE, verbose = FALSE)$fit)
   # null-heavy scan: the lfdr reaches 1 early in the tail; within that tie v is ordered by p and at least p, the steep
   # tail is still the p-value
   set.seed(3); m <- 50000; nonnull <- runif(m) < 0.01
   p <- 2 * pnorm(-abs(ifelse(nonnull, rnorm(m, 0, 4), 0) + rnorm(m)))
-  fit <- sffdr(p, rep(0.99, m), keep_fit = TRUE, verbose = FALSE); v <- sffdr:::vvalues(fit)
+  fit <- sffdr(p, rep(0.99, m), surrogate = runif(m), keep_fit = TRUE, verbose = FALSE); v <- sffdr:::vvalues(fit)
   sel <- p <= 1e-2 & fit$flfdr >= 1
   expect_gt(sum(sel), 20); expect_true(all(v[sel] >= p[sel] * (1 - 1e-12)))
   expect_true(all(diff(v[sel][order(p[sel])]) >= -1e-15))
@@ -65,6 +66,9 @@ test_that("sffdr(folds = ) scores every SNP from the other folds, reproducibly, 
   expect_true(anyNA(pc$fpvalues))
   mg <- sffdr:::.merge_folds(list(pc, pd), d$p)
   expect_identical(mg$fpvalues, cv$fpvalues); expect_identical(mg$fqvalues, cv$fqvalues)
+  ## with folds: the q-values of the cross-fitted functional p-values. Without folds: the mean lfdr times BH of the functional p-values
+  expect_equal(cv$fqvalues, qvalue::qvalue(cv$fpvalues, lfdr.out = FALSE)$qvalues)
+  expect_equal(a$fqvalues, mean(a$flfdr) * p.adjust(a$fpvalues, "BH"), tolerance = 1e-12)
   if (.Platform$OS.type != "windows") {
     cp <- sffdr(d$p, f0, folds = d$chr, ncores = 2, verbose = FALSE); expect_identical(cp$fpvalues, cv$fpvalues)
   }
@@ -99,7 +103,7 @@ test_that("a fold refits the tail only, on the same rows and window: the functio
     withr::with_seed(2026, { fit <- ns$.fit_surface(d$p[tr], f0[tr], seed = 2026); cur <- ns$.bin_curves(fit, p_min = e)
       pl <- ns$.place_on_fit(fit, cur, d$p[te], f0[te]) })
     rk <- ns$.continue_curves(fit, cur)
-    v_full[te] <- ns$.v_from_curves(rk, ns$.on_curves(rk, pl$grp, d$p[te], f0[te]), d$p[te], pl$grp, credit = min(d$p[tr]) > e)
+    v_full[te] <- ns$.v_from_curves(rk, ns$.on_curves(rk, pl$grp, d$p[te], f0[te]), d$p[te], pl$grp)
   }
   top <- pmin(cv$fpvalues, v_full) <= 1e-3
   expect_gt(sum(top), 100); expect_gt(cor(log(cv$fpvalues[top]), log(v_full[top])), .99)
@@ -118,7 +122,7 @@ test_that("pi0 in folds: each fold is scored on its own pi0 model's ranks and pi
   tr <- d$chr != 2; F2 <- ns$.fpi0_of_fold(pf, 2); e <- min(d$p)                          # fold 2 by hand
   st <- ns$.cross_setup(d$p, c(f0), ns$.fpi0_of_fold(pf, NULL), p_min = e)
   k <- ns$.cross_fold(d$p, F2, F2, tr, st, p_min = e, own_s = TRUE)
-  expect_identical(cv$fpvalues[!tr], ns$.v_from_curves(k$rk, c = k$c, p = d$p[!tr], grp = k$pl$grp, credit = min(d$p[tr]) > e))
+  expect_identical(cv$fpvalues[!tr], ns$.v_from_curves(k$rk, c = k$c, p = d$p[!tr], grp = k$pl$grp))
   cu <- sffdr(d$p, f0, surrogate = d$u, folds = d$chr, verbose = FALSE)                 # a given surrogate: the fold pi0 only
   expect_equal(cu$flfdr, pmin(c(f0) / cu$fx, 1))
   expect_lte(sum(cv$fpvalues[!d$nonnull] <= 1e-3), 1.5 * 1e-3 * sum(!d$nonnull) + 5)
@@ -162,37 +166,37 @@ test_that("nfolds groups whole labels into folds of similar size and equals pass
   expect_error(sffdr(d$p, f0, folds = d$chr, nfolds = 6, verbose = FALSE), "nfolds")
 })
 
-test_that("a bin that has not reached the lfdr by the smallest p is credited the range below it", {
-  for (s in c(18, 19)) {                                   # weak scans, uninformative surrogate: the top SNP is not lifted
+test_that("a bin that has not reached the lfdr by the smallest p reaches it where its continued curve does", {
+  s_p <- qnorm(c(1e-6, 1e-4, 1e-2, .1, .5)); L <- c(.2, .5, .5, .8, 1)
+  expect_equal(sffdr:::.t_of_c(L, s_p, c(.05, .1, .2)), 1e-6 * c(.05, .1, .2) / .2)      # below the grid the curve falls in proportion to p
+  expect_gt(sffdr:::.t_of_c(L, s_p, .35), 1e-6); expect_equal(sffdr:::.t_of_c(L, s_p, 1), .5)
+  for (s in c(18, 19)) {                                   # weak scans, uninformative surrogate: the top SNP moves little
     set.seed(s); m <- 20000; u <- runif(m)
     z <- ifelse(runif(m) < .005, rnorm(m, 0, 1.5), 0) + rnorm(m); p <- 2 * pnorm(-abs(z))
     a <- sffdr(p, rep(.995, m), surrogate = u, folds = rep(1:5, length.out = m), verbose = FALSE)
     i <- which.min(p)
-    expect_gte(a$fpvalues[i], p[i] * (1 - 1e-12))
+    expect_lt(abs(log(a$fpvalues[i] / p[i])), log(2))
   }
 })
 
-test_that("only the fold whose own SNPs hold the smallest p is credited the range below it", {
-  s_p <- qnorm(c(1e-6, 1e-4, 1e-2, .1, .5)); L <- c(.2, .5, .5, .8, 1)
-  expect_equal(sffdr:::.t_of_c(L, s_p, .1), 1e-6); expect_equal(sffdr:::.t_of_c(L, s_p, .1, credit = FALSE), 0)
-  expect_equal(sffdr:::.t_of_c(L, s_p, .35, credit = FALSE), sffdr:::.t_of_c(L, s_p, .35))
+test_that("the rule below the smallest p agrees with a grid of p taken far below it, in the fold that holds the smallest p and in another", {
   skip_on_cran()
   ns <- asNamespace("sffdr")
-  one <- function(p, f0, folds, f, credit) {                                 # fold f as .sffdr_cross computes it
-    st <- ns$.cross_setup(p, f0, f0, p_min = min(p)); k <- ns$.cross_fold(p, f0, f0, folds != f, st, p_min = min(p))
-    ns$.v_from_curves(k$rk, c = k$c, p = p[folds == f], grp = k$pl$grp, credit = credit)
+  one <- function(p, f0, folds, f, p_bottom = min(p), grid_size = 600L) {      # fold f as .sffdr_cross computes it
+    st <- ns$.cross_setup(p, f0, f0, p_min = p_bottom, grid_size = grid_size)
+    k <- ns$.cross_fold(p, f0, f0, folds != f, st, p_min = p_bottom, grid_size = grid_size)
+    ns$.v_from_curves(k$rk, c = k$c, p = p[folds == f], grp = k$pl$grp)
   }
   set.seed(19); m <- 20000; u <- runif(m); pi1 <- .005 * 8 * exp(-8 * u) / (1 - exp(-8))
   z <- ifelse(runif(m) < pi1, rnorm(m, 0, 1.5), 0) + rnorm(m); p <- 2 * pnorm(-abs(z)); f0 <- 1 - pi1
   folds <- rep(1:5, length.out = m); fm <- folds[which.min(p)]; fo <- setdiff(1:5, fm)[1]
   a <- sffdr(p, f0, surrogate = f0, folds = folds, verbose = FALSE)
-  expect_identical(a$fpvalues[folds == fm], one(p, f0, folds, fm, TRUE))     # holds the smallest p
-  nc <- one(p, f0, folds, fo, FALSE)
-  expect_identical(a$fpvalues[folds == fo], nc)                              # its training holds it
-  expect_true(any(nc < one(p, f0, folds, fo, TRUE)))
-  p[which(folds == fo)[1]] <- min(p)                                         # tied across two folds: neither credited
-  b <- sffdr(p, f0, surrogate = f0, folds = folds, verbose = FALSE)
-  expect_identical(b$fpvalues[folds == fm], one(p, f0, folds, fm, FALSE))
+  for (f in c(fm, fo)) {                                                     # the fold that holds the smallest p, and another
+    v <- one(p, f0, folds, f); expect_identical(a$fpvalues[folds == f], v)
+    deep <- one(p, f0, folds, f, p_bottom = min(p) * 1e-12, grid_size = 6000L)   # a grid far below the smallest p
+    w <- pmin(v, deep) <= 1e-3; expect_gt(sum(w), 3); expect_lt(max(abs(log(v[w] / deep[w]))), log(1.1))
+  }
+  expect_lt(a$fpvalues[which.min(p)], min(p))                                # the top SNP of an enriched bin is lifted
 })
 
 test_that("a tie in the lfdr is broken by p inside the region: no atom at 1, uniform under the null, copies share values", {
@@ -232,7 +236,7 @@ test_that("below a fold's smallest training p the ranking falls with p: a lone l
   st <- ns$.cross_setup(p, f0, f0, p_min = min(p))
   fit_121 <- function(f) {                                                   # fold f ranked by the fit's curves
     tr <- chr != f; te <- chr == f; k <- ns$.cross_fold(p, f0, f0, tr, st, p_min = min(p)); cur <- k$cur; pl <- k$pl
-    list(v = ns$.v_from_curves(cur, c = pl$lfdr, p = p[te], grp = pl$grp, credit = min(p[tr]) > min(p)), lfdr = pl$lfdr,
+    list(v = ns$.v_from_curves(cur, c = pl$lfdr, p = p[te], grp = pl$grp), lfdr = pl$lfdr,
          edge = pnorm(cur$s_p[min(which(cur$s_p >= qnorm(min(p[tr]))))]), e = min(p[tr]))
   }
   o1 <- fit_121(1); o2 <- fit_121(2); te <- chr == 1
@@ -259,18 +263,64 @@ test_that("where the continued ranking passes the largest double the read is a n
 
 test_that("the v sums in C++ are the R loops over the bins, to the bit", {
   set.seed(3); G <- 60; B <- 30; s_p <- seq(qnorm(1e-10), qnorm(1 - 1e-4), length.out = G)
-  L <- apply(matrix(runif(G * B), G), 2, function(x) pmin(sort(x) * 1.3, 1)); Wn <- runif(B); Wn <- Wn / sum(Wn)
+  U <- apply(matrix(runif(G * B), G), 2, function(x) sort(x) * 1.3); L <- pmin(U, 1); Wn <- runif(B); Wn <- Wn / sum(Wn)   # U: the curves before the cap
   cg <- sort(unique(c(exp(seq(log(1e-6), 0, length.out = 500)), seq(.5, 1, length.out = 500))))
   c <- c(runif(150), rep(1, 20), L[cbind(sample(G, 30, TRUE), sample(B, 30, TRUE))]); p <- runif(200, 0, .01)
   grp <- sample(c(seq_len(B), 99L), 200, TRUE); own <- match(grp, seq_len(B)) - 1L; own[is.na(own)] <- -1L
-  for (cr in c(TRUE, FALSE)) {
-    V <- numeric(length(cg)); for (b in seq_len(B)) V <- V + Wn[b] * sffdr:::.t_of_c(L[, b], s_p, cg, cr)
-    expect_identical(sffdr:::.v_grid(L, s_p, cg, Wn, cr), V)
-    v <- numeric(length(c))
-    for (b in seq_len(B)) {
-      a <- sffdr:::.a_of_c(L[, b], s_p, c); tb <- pmin(sffdr:::.t_of_c(L[, b], s_p, c, cr), pmax(a, p))
-      tb[grp == b] <- pmax(a[grp == b], p[grp == b]); v <- v + Wn[b] * tb
-    }
-    expect_identical(sffdr:::.v_exact(L, s_p, c, p, own, Wn, cr), v)
+  V <- numeric(length(cg)); for (b in seq_len(B)) V <- V + Wn[b] * sffdr:::.t_of_c(L[, b], s_p, cg, U[, b])
+  expect_identical(sffdr:::.v_grid(L, U, s_p, cg, Wn), V)
+  v <- numeric(length(c))
+  for (b in seq_len(B)) {
+    a <- sffdr:::.a_of_c(L[, b], s_p, c, U[, b]); tb <- pmin(sffdr:::.t_of_c(L[, b], s_p, c, U[, b]), pmax(a, p))
+    tb[grp == b] <- pmax(a[grp == b], p[grp == b]); v <- v + Wn[b] * tb
   }
+  expect_identical(sffdr:::.v_exact(L, U, s_p, c, p, own, Wn), v)
+})
+
+test_that("the largest p at which a bin reaches a local FDR is read on the line the local FDR is read from", {
+  s_p <- qnorm(c(1e-8, 1e-6, 1e-4, 1e-2, .5)); fx <- c(400, 90, 12, 2.5, 1); pi0 <- .9; L <- pmin(pi0 / fx, 1)
+  p <- c(3e-8, 5e-7, 2e-5, 7e-4, .03)                                           # between the grid points
+  c0 <- pi0 / approx(s_p, fx, xout = qnorm(p))$y                                # the local FDR as .place_on_fit reads it
+  expect_equal(sffdr:::.t_of_c(L, s_p, c0), p, tolerance = 1e-12)               # the SNP's own p-value
+  expect_equal(sffdr:::.a_of_c(L, s_p, c0), p, tolerance = 1e-12)
+  cur <- list(s_p = s_p, fx = cbind(fx), lfdr = cbind(L), W = 1, ids = 1L)      # one bin: the functional p-value is the p-value
+  expect_equal(sffdr:::.v_from_curves(cur, sffdr:::.on_curves(cur, rep(1L, 5), p, rep(pi0, 5)), p, rep(1L, 5)), p, tolerance = 1e-12)
+})
+
+test_that("the running minimum of a curve starts at the smallest p of the fit: a grid that starts below it does not move the curve", {
+  set.seed(2); m <- 20000; u <- runif(m); pi1 <- .005 * 8 * exp(-8 * u) / (1 - exp(-8))   # a weak scan: the fit falls below its range
+  p <- 2 * pnorm(-abs(ifelse(runif(m) < pi1, rnorm(m, 0, 1.5), 0) + rnorm(m))); f0 <- 1 - pi1
+  fit <- sffdr:::.fit_surface(p, f0); e <- min(p)
+  a <- sffdr:::.bin_curves(fit, p_min = e); b <- sffdr:::.bin_curves(fit, p_min = e / 100); lo <- b$s_p < qnorm(e); j <- sum(lo) + 1L
+  expect_gt(sum(lo), 20)
+  expect_true(all(sweep(b$fx[lo, , drop = FALSE], 2, b$fx[j, ]) == 0))            # below e: held at the value at the first grid point not below e
+  at <- qnorm(c(e * 1.5, e * 10, 1e-3, 1e-2, .1, .5))
+  fa <- apply(a$fx, 2, function(f) approx(a$s_p, f, xout = at)$y); fb <- apply(b$fx, 2, function(f) approx(b$s_p, f, xout = at)$y)
+  expect_lt(max(abs(fb / fa - 1)), .02)                                         # taken from the grid bottom, a bin fell to 0.49 of its curve
+})
+
+test_that("the functional p-value is the null probability of its region, also where a bin reaches the cap and at the cap", {
+  s_p <- qnorm(c(1e-8, 1e-6, 1e-4, 1e-3, 1e-2, .1, .5, 1 - 1e-4)); top <- pnorm(s_p[8]); pi0 <- c(.8, .9, .98)
+  fx <- cbind(c(900, 300, 40, 9, 2.2, .78, .7, .65), c(60, 20, 6, 6, 6, 1.6, .85, .8), c(3, 2.2, 1.5, 1.2, 1.05, .99, .97, .96))   # bin 2: a flat stretch
+  W <- c(.1, .2, .7) * pi0; Wn <- W / sum(W); U <- sweep(fx, 2, pi0, function(f, p0) p0 / f)                                    # every bin reaches the cap
+  cur <- list(s_p = s_p, fx = fx, lfdr = pmin(U, 1), W = W, ids = 1:3, pi0b = pi0)
+  score <- function(b, p) pmin(pi0[b] / approx(s_p, fx[, b], xout = qnorm(p))$y, 1)        # the local FDR as .place_on_fit reads it
+  # the reference, from the definition: the largest and the smallest p at which the density's line gives a local FDR of lv
+  cross <- function(b, lv, largest) {
+    if (largest && lv >= 1) return(top)
+    u <- U[, b]; i <- if (largest) sum(u <= lv) else sum(u < lv)
+    if (i == 0L) return(if (largest) pnorm(s_p[1]) * lv / u[1] else pnorm(s_p[1]))
+    pnorm(s_p[i] + (fx[i, b] - pi0[b] / lv) / (fx[i, b] - fx[i + 1L, b]) * (s_p[i + 1L] - s_p[i]))
+  }
+  ref <- function(own, p) { lv <- score(own, p)
+    sum(vapply(1:3, function(b) { a <- cross(b, lv, FALSE); Wn[b] * (if (b == own) max(a, p) else min(cross(b, lv, TRUE), max(a, p))) }, numeric(1))) }
+  set.seed(1); n <- 6000; own <- sample(1:3, n, TRUE); p <- exp(runif(n, log(1e-8), log(.9)))
+  v <- sffdr:::.v_from_curves(cur, sffdr:::.on_curves(cur, own, p, pi0[own]), p, own)      # more than 5000 SNPs: the grid pass and the exact pass
+  r <- v / vapply(seq_len(n), function(i) ref(own[i], p[i]), numeric(1)); sm <- v <= 1e-2
+  expect_gt(sum(sm), 1000); expect_lt(max(abs(r[sm] - 1)), 1e-10)                           # the exact pass
+  at_cap <- vapply(seq_len(n), function(i) score(own[i], p[i]), numeric(1)) >= 1
+  expect_gt(sum(at_cap), 100); expect_lt(max(abs(r[at_cap] - 1)), 1e-10)                    # the SNPs at the cap
+  expect_lt(max(abs(r - 1)), 1e-3)                                                          # the grid pass (interpolated in the local FDR)
+  i <- seq_len(2000)                                                                        # up to 5000 SNPs: every SNP on the exact pass
+  expect_equal(sffdr:::.v_from_curves(cur, sffdr:::.on_curves(cur, own[i], p[i], pi0[own[i]]), p[i], own[i]) / (v / r)[i], rep(1, 2000), tolerance = 1e-10)
 })

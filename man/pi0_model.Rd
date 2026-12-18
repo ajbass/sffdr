@@ -58,4 +58,10 @@ quantiles of its discoveries (\code{\link[qvalue]{qvalue}} at
 \code{fdr_threshold}), and a column with values outside [0, 1] gets the
 fallback knot with a warning. A null anchor knot at rank 0.1 is always
 added.
+
+Note that \code{\link{fpi0est}} fits its default model to the columns of
+\code{zt} using its own knots (see Details in \code{\link{fpi0est}}). The
+knots selected here are used in \code{fmod}, which \code{fpi0est} fits when
+\code{constrained.p = FALSE} or when \code{fmod} is modified (e.g., to add
+a covariate).
 }

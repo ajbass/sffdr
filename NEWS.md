@@ -1,3 +1,56 @@
+# sffdr 1.3.0
+
+## Major Changes
+
+* Fixed the placement of held-out SNPs in `sffdr(folds = )`. Previously,
+  held-out SNPs were assigned to surrogate bins using different cut points
+  than the bins used to fit the density.
+
+* Fixed the functional p-values in `sffdr(folds = )` near the smallest
+  p-value, and the density in the fold that holds the smallest p-value.
+
+* Added normalization of the density in each surrogate bin.
+
+* Updated the default functional pi0 model in `fpi0est()` to a penalized
+  additive model fitted by Newton's method:
+
+  - The penalty of each covariate is estimated by REML, and so an
+    uninformative covariate is shrunk toward no effect.
+  - Added `monotone` parameter (default: FALSE) to constrain pi0 to be
+    non-increasing as each covariate gets stronger.
+  - Added `penalized` parameter (default: TRUE). A formula specified manually
+    is also fitted with a penalty on each term.
+  - Added `binned` parameter (default: TRUE) to reduce computation time.
+
+* Fixed the variance function of the constrained binomial family in
+  `fpi0est()`.
+
+* The functional q-values in `sffdr(folds = )` are now calculated from the
+  cross-fitted functional p-values.
+
+* `sffdr()` now returns the p-values when the functional pi0 is constant and
+  no surrogate variable is specified.
+
+Note that these changes alter the results of previous versions.
+
+## Minor Changes
+
+* Improved the interpolation of the functional p-values in `sffdr(folds = )`.
+
+* Added a warning in `sffdr(folds = )` when `monotone = FALSE` or
+  `monotone_method = "pava"` is specified, as the cross-fitted density always
+  uses the running minimum.
+
+* `fpi0est()` now records whether each fit converged
+  (`tableLambda$converged`).
+
+* Fixed the selection of lambda in `fpi0est()` when the fitted pi0 is 1 for
+  every test.
+
+* Updated the vignette and README. For SNPs in LD, we recommend estimating the
+  functional pi0 using LD-independent SNPs (`indep_snps`) or by chromosome
+  (`fpi0est(folds = )`).
+
 # sffdr 1.2.5
 
 * `sffdr(folds = )` continues each fold's ranking below its smallest training

@@ -13,6 +13,9 @@ fpi0est(
   weights = NULL,
   lambda = seq(0.05, 0.95, 0.05),
   constrained.p = TRUE,
+  monotone = FALSE,
+  penalized = TRUE,
+  binned = TRUE,
   tol = 1e-09,
   maxit = 60,
   ncores = 1L,
@@ -49,10 +52,32 @@ then you don't have to use the indep_snps argument, as the weights will effectiv
 
 \item{constrained.p}{Logical; use constrained binomial family. Default is TRUE.}
 
-\item{tol}{Numeric; convergence tolerance. Default is 1e-9.}
+\item{monotone}{Logical; if TRUE, constrains the functional pi0 to be
+non-increasing as each covariate gets stronger (see Details), which is
+useful when the direction of each covariate is known. If FALSE, the
+penalized additive model is fitted without the shape constraint. This
+applies when \code{constrained.p = TRUE} and the model is built by
+\code{\link{pi0_model}} or \code{\link{pi0_model_echisq}} (given as
+\code{pi0_model_obj}). Default is FALSE.}
 
-\item{maxit}{Integer; maximum iterations of each fit, which also caps
-fastglm's step halvings. Default is 60.}
+\item{penalized}{Logical; if TRUE, the model is fitted with a normal prior
+on its coefficients, where the SD of the prior is estimated by REML (see
+Details). If FALSE, the model is fitted by maximum likelihood without
+the prior. This applies when \code{constrained.p = TRUE}. Default is
+TRUE.}
+
+\item{binned}{Logical; if TRUE, the penalized additive model is first
+fitted to binned data to reduce computation time (see Details). If
+FALSE, the model is fitted to the SNPs only. The estimates are the same.
+Default is TRUE.}
+
+\item{tol}{Numeric; convergence tolerance for a model specified as a
+formula (fastglm). Default is 1e-9.}
+
+\item{maxit}{Integer; maximum number of iterations for a model specified
+as a formula, which also caps fastglm's step halvings. Note that the
+penalized additive model is fitted by Newton's method until convergence
+(see Details). Default is 60.}
 
 \item{ncores}{Integer; number of cores for parallel lambda fitting via
 \code{parallel::mclapply}. Fork-based parallelism (Unix/macOS only) -
@@ -83,26 +108,78 @@ An object of class \code{fpi0} (a list) containing:
     one covariate in the model, the covariate is the attribute
     \code{"surrogate"}, \code{sffdr()}'s default surrogate.}
   \item{tableLambda}{A data frame with one row per lambda value: the
-    MISE, the mean fitted pi0 and whether it was chosen.}
+    MISE, the mean fitted pi0, whether the fit converged, and whether it was
+    chosen.}
   \item{MISE}{The Mean Integrated Squared Error (MISE) at each lambda.}
   \item{lambda}{The selected optimal lambda value.}
   \item{model}{The fitted model at the selected lambda (class
-    \code{fastglm2}; \code{predict()} gives \eqn{P(p \ge \lambda | z)}).}
+    \code{fpi0_additive} for the penalized additive model and \code{fastglm2}
+    otherwise), where \code{predict()} gives \eqn{P(p \ge \lambda | z)}. For
+    the penalized additive model, \code{model$sd} is the SD of the prior of
+    each covariate (of each term for a formula).}
 }
 }
 \description{
-Estimates the functional proportion of null tests (pi0) using a GLM approach
-with a constrained binomial family. This function fits models across multiple
-lambda thresholds and selects the optimal estimate via MISE minimization.
+Estimates the functional proportion of null tests (pi0) by modeling
+\eqn{P(p \ge \lambda | z) = (1 - \lambda) \pi_0(z)} across multiple lambda
+thresholds and selecting the optimal lambda via MISE minimization.
 }
 \details{
 \strong{Algorithm:}
 
 \enumerate{
-  \item For each lambda threshold, fit a binomial GLM: \eqn{P(p \ge \lambda | z)}
-  \item Use constrained binomial family to ensure predictions in (0, 1)
+  \item For each lambda threshold, fit \eqn{P(p \ge \lambda | z)} by maximum likelihood (see Models)
+  \item Use the constrained link to ensure the fitted pi0 is in (0, 1)
   \item Select optimal lambda via MISE minimization
 }
+
+\strong{Models:} When \code{constrained.p = TRUE}, we model
+\eqn{P(p \ge \lambda | z) = (1 - \lambda) \pi_0(z)} where
+\eqn{\pi_0(z) = \mathrm{logistic}(\eta(z))}, and fit the model by maximum
+likelihood. For a model built by \code{\link{pi0_model}} or
+\code{\link{pi0_model_echisq}}, \eqn{\eta} is a penalized additive model.
+Specifically, each covariate is modeled by a cubic B-spline of its rank,
+with a normal prior on the differences of neighboring coefficients and an
+intercept of at most 25. This ensures that a fit with no enrichment stays
+near pi0 = 1. The SD of the prior is estimated for each covariate by
+restricted maximum likelihood (REML) at the selected lambda, and so an
+uninformative covariate is shrunk toward no effect. By default
+(\code{monotone = FALSE}), the shape of each covariate is unrestricted.
+When \code{monotone = TRUE}, the differences are constrained to be
+non-negative (with an SD of 1), and so pi0 is non-increasing as a
+covariate gets stronger. If the fitted model has fewer than one non-null
+test in total (the average of 1 - pi0 multiplied by the number of tests),
+then pi0 is set to 1 for every test.
+A formula that is modified or specified manually (or a
+\code{pi0_model_echisq()} model with an annotation column) is fitted as its
+formula with a normal prior on the contribution of each term to
+\eqn{\eta}, where the SD of the prior is estimated for each term by REML.
+Specifically, the columns of a term are centered and rotated to
+uncorrelated columns with an SD of 1, and so the fit does not depend on the
+basis or units of the term. When \code{penalized = FALSE}, the models
+are fitted by maximum likelihood without the prior.
+When \code{constrained.p = FALSE}, the plain logit
+\eqn{P(p \ge \lambda | z) = \mathrm{logistic}(\eta(z))} of the model
+formula is fitted and pi0 is capped at 1 afterwards.
+
+\strong{Computation:} The penalized additive model is fitted by Newton's
+method. To reduce computation time, the model is first fitted to the number
+of SNPs in bins of the covariates (each knot interval is divided into eight
+bins, and the SNPs in the first knot interval are not binned). This fit is
+then the starting value of the fit to the SNPs, and so the estimates are
+those of the model fitted to the SNPs. When \code{binned = FALSE}, the
+model is fitted to the SNPs only, which is slower. When
+\code{monotone = TRUE}, the model is fitted by L-BFGS-B
+(\code{\link[stats]{optim}}) under the constraints.
+
+\strong{LD:} For SNPs in linkage disequilibrium, we recommend fitting the
+model using LD-independent SNPs (\code{indep_snps}). Alternatively, the
+model can be fitted in folds (\code{folds}, e.g., chromosomes), where the
+functional pi0 of each fold is estimated from the other folds. Note that
+\code{folds} can be used with \code{indep_snps}, or with all SNPs when
+LD-independent SNPs are not available. If the model is fitted once using
+all SNPs, a large LD block with small p-values can be mistaken for
+enrichment.
 
 \strong{Usage Patterns:}
 
@@ -117,6 +194,8 @@ lambda thresholds and selects the optimal estimate via MISE minimization.
 \preformatted{
   fpi0_out <- fpi0est(p, z = z_matrix, pi0_model = formula_obj)
 }
+Note that the formula from \code{pi0_model()} provided unchanged
+(\code{pi0_model = mpi0$fmod}) fits the default model as in Pattern 1.
 }
 \examples{
 # Import data

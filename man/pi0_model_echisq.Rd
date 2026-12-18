@@ -82,6 +82,11 @@ above 1 everywhere, gets the quantile knots alone, with a message, which is
 how an annotation column is handled. With a single column the covariate is
 also the natural \code{surrogate} for \code{\link{sffdr}}; with several,
 use the estimated fpi0 (the default of \code{\link{sffdr}}).
+
+Note that when every column has an anchor, \code{\link{fpi0est}} fits its
+default model to the columns of \code{zt} using its own knots (see Details
+in \code{\link{fpi0est}}). Otherwise, or when \code{constrained.p = FALSE},
+it fits \code{fmod}.
 }
 \examples{
 set.seed(1)

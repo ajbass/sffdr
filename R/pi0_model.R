@@ -29,6 +29,12 @@
 #' fallback knot with a warning. A null anchor knot at rank 0.1 is always
 #' added.
 #'
+#' Note that \code{\link{fpi0est}} fits its default model to the columns of
+#' \code{zt} using its own knots (see Details in \code{\link{fpi0est}}). The
+#' knots selected here are used in \code{fmod}, which \code{fpi0est} fits when
+#' \code{constrained.p = FALSE} or when \code{fmod} is modified (e.g., to add
+#' a covariate).
+#'
 #' @return List containing:
 #' \item{fmod}{Model formula (using \code{splines::ns})}
 #' \item{zt}{Data frame of globally rank-transformed p-values}
@@ -407,5 +413,6 @@ pi0_model <- function(
     message("==================================================\n")
   }
 
+  class(fmod) <- c("pi0_model", class(fmod))          # fpi0est() fits its default model to this formula
   list(fmod = fmod, zt = as.data.frame(z_ranked))
 }

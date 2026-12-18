@@ -37,44 +37,45 @@ BEGIN_RCPP
 END_RCPP
 }
 // v_grid
-NumericVector v_grid(NumericMatrix L, NumericVector s, NumericVector cg, NumericVector W, bool credit);
-RcppExport SEXP _sffdr_v_grid(SEXP LSEXP, SEXP sSEXP, SEXP cgSEXP, SEXP WSEXP, SEXP creditSEXP) {
+NumericVector v_grid(NumericMatrix L, NumericMatrix U, NumericVector s, NumericVector cg, NumericVector W);
+RcppExport SEXP _sffdr_v_grid(SEXP LSEXP, SEXP USEXP, SEXP sSEXP, SEXP cgSEXP, SEXP WSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< NumericMatrix >::type L(LSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type U(USEXP);
     Rcpp::traits::input_parameter< NumericVector >::type s(sSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type cg(cgSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type W(WSEXP);
-    Rcpp::traits::input_parameter< bool >::type credit(creditSEXP);
-    rcpp_result_gen = Rcpp::wrap(v_grid(L, s, cg, W, credit));
+    rcpp_result_gen = Rcpp::wrap(v_grid(L, U, s, cg, W));
     return rcpp_result_gen;
 END_RCPP
 }
 // v_exact
-NumericVector v_exact(NumericMatrix L, NumericVector s, NumericVector c, NumericVector p, IntegerVector own, NumericVector W, bool credit);
-RcppExport SEXP _sffdr_v_exact(SEXP LSEXP, SEXP sSEXP, SEXP cSEXP, SEXP pSEXP, SEXP ownSEXP, SEXP WSEXP, SEXP creditSEXP) {
+NumericVector v_exact(NumericMatrix L, NumericMatrix U, NumericVector s, NumericVector c, NumericVector p, IntegerVector own, NumericVector W);
+RcppExport SEXP _sffdr_v_exact(SEXP LSEXP, SEXP USEXP, SEXP sSEXP, SEXP cSEXP, SEXP pSEXP, SEXP ownSEXP, SEXP WSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< NumericMatrix >::type L(LSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type U(USEXP);
     Rcpp::traits::input_parameter< NumericVector >::type s(sSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type c(cSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type p(pSEXP);
     Rcpp::traits::input_parameter< IntegerVector >::type own(ownSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type W(WSEXP);
-    Rcpp::traits::input_parameter< bool >::type credit(creditSEXP);
-    rcpp_result_gen = Rcpp::wrap(v_exact(L, s, c, p, own, W, credit));
+    rcpp_result_gen = Rcpp::wrap(v_exact(L, U, s, c, p, own, W));
     return rcpp_result_gen;
 END_RCPP
 }
 // v_own
-NumericVector v_own(NumericMatrix L, NumericVector s, NumericVector cg, IntegerVector i, NumericVector w, NumericVector c, NumericVector p, IntegerVector own, NumericVector W, NumericVector a1, double top, bool credit, NumericVector v);
-RcppExport SEXP _sffdr_v_own(SEXP LSEXP, SEXP sSEXP, SEXP cgSEXP, SEXP iSEXP, SEXP wSEXP, SEXP cSEXP, SEXP pSEXP, SEXP ownSEXP, SEXP WSEXP, SEXP a1SEXP, SEXP topSEXP, SEXP creditSEXP, SEXP vSEXP) {
+NumericVector v_own(NumericMatrix L, NumericMatrix U, NumericVector s, NumericVector cg, IntegerVector i, NumericVector w, NumericVector c, NumericVector p, IntegerVector own, NumericVector W, NumericVector a1, double top, NumericVector v);
+RcppExport SEXP _sffdr_v_own(SEXP LSEXP, SEXP USEXP, SEXP sSEXP, SEXP cgSEXP, SEXP iSEXP, SEXP wSEXP, SEXP cSEXP, SEXP pSEXP, SEXP ownSEXP, SEXP WSEXP, SEXP a1SEXP, SEXP topSEXP, SEXP vSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< NumericMatrix >::type L(LSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type U(USEXP);
     Rcpp::traits::input_parameter< NumericVector >::type s(sSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type cg(cgSEXP);
     Rcpp::traits::input_parameter< IntegerVector >::type i(iSEXP);
@@ -85,9 +86,20 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< NumericVector >::type W(WSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type a1(a1SEXP);
     Rcpp::traits::input_parameter< double >::type top(topSEXP);
-    Rcpp::traits::input_parameter< bool >::type credit(creditSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type v(vSEXP);
-    rcpp_result_gen = Rcpp::wrap(v_own(L, s, cg, i, w, c, p, own, W, a1, top, credit, v));
+    rcpp_result_gen = Rcpp::wrap(v_own(L, U, s, cg, i, w, c, p, own, W, a1, top, v));
+    return rcpp_result_gen;
+END_RCPP
+}
+// wcrossprod
+NumericMatrix wcrossprod(NumericMatrix H, NumericVector w);
+RcppExport SEXP _sffdr_wcrossprod(SEXP HSEXP, SEXP wSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type H(HSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type w(wSEXP);
+    rcpp_result_gen = Rcpp::wrap(wcrossprod(H, w));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -98,6 +110,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_sffdr_v_grid", (DL_FUNC) &_sffdr_v_grid, 5},
     {"_sffdr_v_exact", (DL_FUNC) &_sffdr_v_exact, 7},
     {"_sffdr_v_own", (DL_FUNC) &_sffdr_v_own, 13},
+    {"_sffdr_wcrossprod", (DL_FUNC) &_sffdr_wcrossprod, 2},
     {NULL, NULL, 0}
 };
 

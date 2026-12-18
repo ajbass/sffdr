@@ -329,3 +329,27 @@ test_that("functional p-values are calibrated under the global null", {
   expect_lt(t2, 1.5)
   expect_equal(sum(res$fqvalues <= 0.05), 0)
 })
+
+test_that("a constant fpi0 without a surrogate variable returns the p-values: no reordering, whatever the seed or the order", {
+  set.seed(11); n <- 5000; p <- runif(n)
+  o <- sffdr(p, rep(1, n), verbose = FALSE)
+  expect_s3_class(o, "sffdr"); expect_identical(o$fpvalues, p)
+  expect_equal(o$fqvalues, qvalue::qvalue(p, pi0 = 1)$qvalues); expect_identical(o$fpi0, rep(1, n))
+  expect_identical(sffdr(p, rep(1, n), seed = 2027, verbose = FALSE)$fpvalues, p)
+  i <- sample(n); expect_identical(sffdr(p[i], rep(1, n), verbose = FALSE)$fpvalues, p[i])
+  ## any constant: the q-values of qvalue() at that pi0
+  o9 <- sffdr(p, rep(0.9, n), verbose = FALSE)
+  expect_identical(o9$fpvalues, p); expect_equal(o9$fqvalues, qvalue::qvalue(p, pi0 = 0.9)$qvalues)
+  expect_equal(o9$flfdr, qvalue::lfdr(p, pi0 = 0.9))
+  ## with folds, and with missing values
+  folds <- rep(1:5, length.out = n)
+  of <- sffdr(p, rep(1, n), folds = folds, verbose = FALSE); expect_identical(of$fpvalues, p); expect_identical(of$folds, folds)
+  pm <- p; pm[c(3, 40)] <- NA; om <- sffdr(pm, rep(1, n), verbose = FALSE)
+  expect_identical(om$fpvalues, pm)
+  ## a surrogate variable that is not constant is used
+  s <- runif(n); os <- sffdr(p, rep(1, n), surrogate = s, verbose = FALSE)
+  expect_false(identical(os$fpvalues, p))
+  ## and so is an fpi0 that is not constant
+  f2 <- rep(1, n); f2[1:50] <- 0.5
+  expect_false(identical(sffdr(p, f2, verbose = FALSE)$fpvalues, p))
+})
