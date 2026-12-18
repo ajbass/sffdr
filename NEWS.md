@@ -1,3 +1,9 @@
+# sffdr 1.3.1
+
+* Fixed `fpi0est()` when a modified formula is provided with the `pi0_model()`
+  object (i.e., `mpi0$fmod` is modified or `pi0_model` is specified with the
+  object). In 1.3.0, the default model was fitted instead of the formula.
+
 # sffdr 1.3.0
 
 ## Major Changes

@@ -635,3 +635,46 @@ test_that("a model formula is fitted with a prior on the contribution of each te
   f1 <- fpi0est(runif(n), z = z, pi0_model = fm, verbose = FALSE)                             # uniform p-values: near constant
   expect_lt(diff(range(f1$fpi0)), 1e-3); expect_equal(unname(f1$model$sd), rep(10^(-2.75 / 2), 3))
 })
+
+test_that("a modified formula provided with the pi0_model() object is fitted as written", {
+  data(bmi)
+  p <- sumstats$bmi; z <- as.matrix(sumstats[, -1])
+  mpi0 <- pi0_model(z, min_discoveries = 100, min_snps_per_knot = 50, verbose = FALSE)
+  fit <- function(...) fpi0est(p, ..., verbose = FALSE)
+  again <- function(x) unserialize(serialize(x, NULL))                                        # the object saved and read
+  ## the unchanged formula is the default model through either interface
+  b <- fit(mpi0); expect_s3_class(b$model, "fpi0_additive")
+  expect_identical(fit(mpi0, pi0_model = mpi0$fmod)$fpi0, b$fpi0)
+  expect_identical(fit(z = mpi0$zt, pi0_model = mpi0$fmod)$fpi0, b$fpi0)
+  expect_identical(fit(again(mpi0))$fpi0, b$fpi0)
+  ## custom knots in the object (a formula or a string) and with the object
+  fm <- "~ splines::ns(bfp, knots = c(0.01, 0.05, 0.2))"; r <- fit(z = mpi0$zt, pi0_model = fm)
+  expect_s3_class(r$model, "fastglm2"); expect_named(r$model$sd, "splines::ns(bfp, knots = c(0.01, 0.05, 0.2))")
+  m <- mpi0; m$fmod <- stats::as.formula(fm); expect_equal(fit(m)$fpi0, r$fpi0)
+  m$fmod <- fm; expect_equal(fit(m)$fpi0, r$fpi0)
+  expect_equal(fit(mpi0, pi0_model = fm)$fpi0, r$fpi0)
+  expect_gt(max(abs(r$fpi0 - fit(pi0_model(z[, "bfp", drop = FALSE], verbose = FALSE))$fpi0)), 0.01)   # not the default model of bfp
+  ## a modified formula that keeps the class and attributes of the formula from pi0_model(), through either interface
+  f2 <- mpi0$fmod; f2[[2]] <- quote(splines::ns(bfp, knots = c(0.01, 0.05, 0.2)))
+  f3 <- stats::as.formula(fm); attributes(f3) <- attributes(mpi0$fmod)
+  for (f in list(f2, f3)) {
+    expect_identical(attributes(f), attributes(mpi0$fmod))
+    m$fmod <- f; expect_equal(fit(m)$fpi0, r$fpi0); expect_equal(fit(again(m))$fpi0, r$fpi0)
+    expect_equal(fit(z = mpi0$zt, pi0_model = f)$fpi0, r$fpi0)
+  }
+  ## an added term, an interaction and a transformation
+  m$fmod <- update(mpi0$fmod, ~ . + I(bfp^2)); expect_s3_class(fit(m)$model, "fastglm2")
+  fi <- "~ splines::ns(bfp, df = 3) * splines::ns(cholesterol, df = 3)"; m$fmod <- stats::as.formula(fi); g <- fit(m)
+  expect_named(g$model$sd, c("splines::ns(bfp, df = 3)", "splines::ns(cholesterol, df = 3)", "splines::ns(bfp, df = 3):splines::ns(cholesterol, df = 3)"))
+  expect_equal(g$fpi0, fit(z = mpi0$zt, pi0_model = fi)$fpi0)
+  ft <- "~ splines::ns(log(bfp), df = 3)"; m$fmod <- stats::as.formula(ft)
+  expect_equal(fit(m)$fpi0, fit(z = mpi0$zt, pi0_model = ft)$fpi0)
+  ## pi0_model_echisq()
+  set.seed(1); n <- 20000; pi1 <- plogis(-4 + rnorm(n)); pe <- 2 * pnorm(-abs(rnorm(n) + ifelse(runif(n) < pi1, rnorm(n, 0, 3), 0)))
+  echisq <- 1 + pi1 * 9 + rnorm(n, 0, 0.5); me <- pi0_model_echisq(echisq, verbose = FALSE); be <- fpi0est(pe, me, verbose = FALSE)
+  expect_s3_class(be$model, "fpi0_additive"); expect_identical(fpi0est(pe, again(me), verbose = FALSE)$fpi0, be$fpi0)
+  fe <- "~ splines::ns(echisq, df = 3)"; re <- fpi0est(pe, z = me$zt, pi0_model = fe, verbose = FALSE)
+  m2 <- me; m2$fmod <- stats::as.formula(fe); expect_equal(fpi0est(pe, m2, verbose = FALSE)$fpi0, re$fpi0)
+  m2$fmod <- me$fmod; m2$fmod[[2]] <- quote(splines::ns(echisq, df = 3)); expect_s3_class(m2$fmod, "pi0_model_echisq")
+  expect_equal(fpi0est(pe, m2, verbose = FALSE)$fpi0, re$fpi0)
+})

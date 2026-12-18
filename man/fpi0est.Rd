@@ -195,7 +195,9 @@ enrichment.
   fpi0_out <- fpi0est(p, z = z_matrix, pi0_model = formula_obj)
 }
 Note that the formula from \code{pi0_model()} provided unchanged
-(\code{pi0_model = mpi0$fmod}) fits the default model as in Pattern 1.
+(\code{pi0_model = mpi0$fmod}) fits the default model as in Pattern 1. A
+formula that is modified (in \code{mpi0$fmod} or provided as
+\code{pi0_model}) is fitted as written.
 }
 \examples{
 # Import data

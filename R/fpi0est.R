@@ -76,7 +76,9 @@
 #'   fpi0_out <- fpi0est(p, z = z_matrix, pi0_model = formula_obj)
 #' }
 #' Note that the formula from \code{pi0_model()} provided unchanged
-#' (\code{pi0_model = mpi0$fmod}) fits the default model as in Pattern 1.
+#' (\code{pi0_model = mpi0$fmod}) fits the default model as in Pattern 1. A
+#' formula that is modified (in \code{mpi0$fmod} or provided as
+#' \code{pi0_model}) is fitted as written.
 #'
 #' @param p Numeric vector of p-values.
 #' @param pi0_model_obj Optional list object returned by \code{\link{pi0_model}}.
@@ -242,8 +244,10 @@ fpi0est <- function(
     }
   }
 
-  # A formula from pi0_model() is fitted as the default model
+  # A formula from pi0_model() is fitted as the default model, and a formula
+  # that is modified is fitted as written
   if (is.null(pi0_model_obj) && inherits(pi0_model, "pi0_model")) mono_dir <- "low"
+  if (!is.null(mono_dir) && !.is_default_formula(pi0_model)) mono_dir <- NULL
 
   if (is.null(z)) {
     stop(

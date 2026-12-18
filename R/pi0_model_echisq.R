@@ -269,6 +269,7 @@ pi0_model_echisq <- function(
     message("==================================================\n")
   }
 
+  class(fmod) <- c("pi0_model_echisq", class(fmod))   # fpi0est() fits its default model to this formula
   list(
     fmod = fmod,
     zt = as.data.frame(x_ranked),
