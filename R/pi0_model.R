@@ -419,9 +419,9 @@ pi0_model <- function(
 
 ## A formula created by pi0_model() or pi0_model_echisq() is kept in its
 ## environment (fmod), and fpi0est() fits its default model to this formula.
-## A formula that is modified is fitted as written.
+## Any other formula is fitted as written.
 .is_default_formula <- function(f) {
   if (!inherits(f, c("pi0_model", "pi0_model_echisq"))) return(FALSE)
   f0 <- environment(f)$fmod
-  !inherits(f0, "formula") || identical(deparse1(f0), deparse1(f))
+  inherits(f0, "formula") && identical(deparse1(f0), deparse1(f))
 }

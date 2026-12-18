@@ -662,6 +662,13 @@ test_that("a modified formula provided with the pi0_model() object is fitted as 
     m$fmod <- f; expect_equal(fit(m)$fpi0, r$fpi0); expect_equal(fit(again(m))$fpi0, r$fpi0)
     expect_equal(fit(z = mpi0$zt, pi0_model = f)$fpi0, r$fpi0)
   }
+  ## a new formula given the class by hand, with no formula called fmod in its environment and with another one
+  f4 <- structure(stats::as.formula(fm), class = class(mpi0$fmod))
+  m$fmod <- f4; expect_equal(fit(m)$fpi0, r$fpi0); expect_equal(fit(z = mpi0$zt, pi0_model = f4)$fpi0, r$fpi0)
+  local({
+    fmod <- stats::as.formula("~ splines::ns(cholesterol, df = 3)")
+    m$fmod <- structure(stats::as.formula(fm), class = class(mpi0$fmod)); expect_equal(fit(m)$fpi0, r$fpi0)
+  })
   ## an added term, an interaction and a transformation
   m$fmod <- update(mpi0$fmod, ~ . + I(bfp^2)); expect_s3_class(fit(m)$model, "fastglm2")
   fi <- "~ splines::ns(bfp, df = 3) * splines::ns(cholesterol, df = 3)"; m$fmod <- stats::as.formula(fi); g <- fit(m)
