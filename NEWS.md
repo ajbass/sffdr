@@ -1,3 +1,8 @@
+# sffdr 1.3.2
+
+* Fixed `sffdr(folds = )` when the informative variables are uninformative. In
+  1.3.1, a study with few associations could lose genome-wide significant SNPs.
+
 # sffdr 1.3.1
 
 * Fixed `fpi0est()` when a modified formula is provided with the `pi0_model()`

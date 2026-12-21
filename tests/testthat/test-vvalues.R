@@ -13,6 +13,8 @@ sim <- function(m = 20000, k = 10, seed = 3) {
 }
 fit_pi0 <- function(d) { mp <- pi0_model(z = data.frame(u = d$u), indep_snps = d$indep, verbose = FALSE)
   c(fpi0est(d$p, mp, indep_snps = d$indep, verbose = FALSE)$fpi0) }                 # c(): fpi0 the surrogate, not the covariate
+fit_folds <- function(p, fpi0, folds, surrogate = fpi0, check = FALSE) {               # the folds pooled (internal). check = FALSE: the fit itself
+  sffdr:::.merge_folds(list(sffdr:::.sffdr_cross(p, fpi0, surrogate, folds, verbose = FALSE)), p, check = check) }
 
 test_that("keep_fit keeps the fit and changes nothing else", {
   d <- sim(); f0 <- fit_pi0(d)
@@ -66,12 +68,33 @@ test_that("sffdr(folds = ) scores every SNP from the other folds, reproducibly, 
   expect_true(anyNA(pc$fpvalues))
   mg <- sffdr:::.merge_folds(list(pc, pd), d$p)
   expect_identical(mg$fpvalues, cv$fpvalues); expect_identical(mg$fqvalues, cv$fqvalues)
+  expect_identical(mg$check, fit_folds(d$p, f0, d$chr, check = TRUE)$check); expect_null(sffdr:::.merge_folds(list(pc), d$p)$check)   # the check needs every fold
   ## with folds: the q-values of the cross-fitted functional p-values. Without folds: the mean lfdr times BH of the functional p-values
   expect_equal(cv$fqvalues, qvalue::qvalue(cv$fpvalues, lfdr.out = FALSE)$qvalues)
   expect_equal(a$fqvalues, mean(a$flfdr) * p.adjust(a$fpvalues, "BH"), tolerance = 1e-12)
   if (.Platform$OS.type != "windows") {
     cp <- sffdr(d$p, f0, folds = d$chr, ncores = 2, verbose = FALSE); expect_identical(cp$fpvalues, cv$fpvalues)
   }
+})
+
+test_that("sffdr(folds = ) uses the informative variables only where they improve the held-out log-likelihood", {
+  d <- sim(); f0 <- fit_pi0(d); n <- length(d$p); el <- c("fpvalues", "fqvalues", "flfdr", "fx")
+  cv <- sffdr(d$p, f0, folds = d$chr, verbose = FALSE); on <- fit_folds(d$p, f0, d$chr, check = TRUE); off <- fit_folds(d$p, f0, d$chr)
+  expect_true(all(on$check$used)); expect_identical(on$check$fold, 1:5); expect_null(off$check)   # informative: the same result
+  expect_identical(unclass(cv)[el], on[el]); expect_identical(on[el], off[el]); expect_null(cv$check)
+  set.seed(1); s <- runif(n)                                            # uninformative surrogate: the p-values
+  u <- sffdr(d$p, rep(0.9, n), surrogate = s, folds = d$chr, verbose = FALSE); fl <- sffdr:::.flat_sffdr(d$p, 0.9)
+  expect_false(any(fit_folds(d$p, rep(0.9, n), d$chr, surrogate = s, check = TRUE)$check$used))
+  expect_identical(u$fpvalues, d$p); expect_identical(u$flfdr, fl$lfdr); expect_identical(u$fx, fl$fx)
+  expect_equal(u$fqvalues, qvalue::qvalue(d$p, lfdr.out = FALSE)$qvalues)
+  expect_false(identical(fit_folds(d$p, rep(0.9, n), d$chr, surrogate = s)$fpvalues, d$p))
+  # the gain of a fold is summed over the other folds, with the better of the two densities; a fold without a fit is left out
+  h <- list(ids = 1:4, run = rep(TRUE, 4), ll = cbind(none = c(0, 0, 0, NA), pi0 = c(5, 1, -4, NA), fit = c(-1, 0, 1, NA)),
+            fold = rep(1:4, length.out = n), pi0 = 0.9)
+  o <- sffdr:::.check_folds(off[c("flfdr", "fpvalues", "fx")], h, d$p); i <- h$fold %in% 1:2
+  expect_equal(o$check$gain, c(1, 1, 6, NA)); expect_identical(o$check$used, c(FALSE, FALSE, TRUE, FALSE))
+  expect_identical(o$fpvalues[i], d$p[i]); expect_identical(o$flfdr[i], fl$lfdr[i]); expect_identical(o$fx[i], fl$fx[i])
+  for (e in c("fpvalues", "flfdr", "fx")) expect_identical(o[[e]][!i], off[[e]][!i])
 })
 
 test_that("the fit-only surface is the surface sffdr(keep_fit = TRUE) keeps, and the two-pass evaluation is exact in the tail", {
@@ -147,9 +170,9 @@ test_that("a pi0 model with one covariate: the covariate is the default surrogat
 
 test_that("a tied surrogate (few levels) is spread over the training bins: null genomes stay at or below nominal", {
   set.seed(9); m <- 60000; p0 <- runif(m); lev <- sample(c(.95, .97, .99), m, replace = TRUE); chr <- rep(1:6, length.out = m)
-  a <- sffdr(p0, lev, folds = chr, verbose = FALSE)
+  a <- fit_folds(p0, lev, chr)
   expect_lte(sum(a$fpvalues <= 1e-3), 1.5 * 60); expect_lte(sum(a$fpvalues <= 1e-4), 1.5 * 6 + 3)
-  b <- sffdr(p0, lev, folds = chr, verbose = FALSE); expect_identical(a$fpvalues, b$fpvalues)        # reproducible placement
+  b <- fit_folds(p0, lev, chr); expect_identical(a$fpvalues, b$fpvalues)                             # reproducible placement
   cst <- sffdr(p0, rep(.98, m), folds = chr, verbose = FALSE); expect_lte(sum(cst$fpvalues <= 1e-3), 1.5 * 60)
 })
 
@@ -173,7 +196,7 @@ test_that("a bin that has not reached the lfdr by the smallest p reaches it wher
   for (s in c(18, 19)) {                                   # weak scans, uninformative surrogate: the top SNP moves little
     set.seed(s); m <- 20000; u <- runif(m)
     z <- ifelse(runif(m) < .005, rnorm(m, 0, 1.5), 0) + rnorm(m); p <- 2 * pnorm(-abs(z))
-    a <- sffdr(p, rep(.995, m), surrogate = u, folds = rep(1:5, length.out = m), verbose = FALSE)
+    a <- fit_folds(p, rep(.995, m), rep(1:5, length.out = m), surrogate = u)
     i <- which.min(p)
     expect_lt(abs(log(a$fpvalues[i] / p[i])), log(2))
   }
@@ -190,7 +213,7 @@ test_that("the rule below the smallest p agrees with a grid of p taken far below
   set.seed(19); m <- 20000; u <- runif(m); pi1 <- .005 * 8 * exp(-8 * u) / (1 - exp(-8))
   z <- ifelse(runif(m) < pi1, rnorm(m, 0, 1.5), 0) + rnorm(m); p <- 2 * pnorm(-abs(z)); f0 <- 1 - pi1
   folds <- rep(1:5, length.out = m); fm <- folds[which.min(p)]; fo <- setdiff(1:5, fm)[1]
-  a <- sffdr(p, f0, surrogate = f0, folds = folds, verbose = FALSE)
+  a <- fit_folds(p, f0, folds)
   for (f in c(fm, fo)) {                                                     # the fold that holds the smallest p, and another
     v <- one(p, f0, folds, f); expect_identical(a$fpvalues[folds == f], v)
     deep <- one(p, f0, folds, f, p_bottom = min(p) * 1e-12, grid_size = 6000L)   # a grid far below the smallest p
@@ -209,7 +232,7 @@ test_that("a tie in the lfdr is broken by p inside the region: no atom at 1, uni
   expect_equal(sffdr:::.v_from_curves(cur, c(.5, .5), c(1e-3, 5e-2), c(2, 1)), c((1e-3 + max(a2, 1e-3)) / 2, (5e-2 + a2) / 2))
   set.seed(4); m <- 60000; nb <- m / 5                         # null genome in blocks of 5 exact copies (same p and fpi0)
   p <- rep(runif(nb), each = 5); f0 <- rep(1 - .02 * runif(nb), each = 5); chr <- rep(rep(1:6, length.out = nb), each = 5)
-  a <- sffdr(p, f0, folds = chr, verbose = FALSE)
+  a <- fit_folds(p, f0, chr)
   cap <- a$flfdr >= 1
   expect_gt(mean(cap), .5); expect_lt(mean(a$fpvalues > .999), .01)
   expect_true(all(a$fpvalues[cap] >= pmin(p[cap], 1 - 1e-4) * (1 - 1e-12)))      # at least p below the grid top
@@ -232,7 +255,7 @@ test_that("below a fold's smallest training p the ranking falls with p: a lone l
   z <- rnorm(n); enr <- sample(n, n * .02); bg <- sample(enr, 120L); z[bg] <- rnorm(120L, 0, 2)
   hit <- setdiff(which(chr == 1), enr)[1:20]; z[hit] <- 7.9 + rnorm(20, 0, .15)
   p <- 2 * pnorm(-abs(z)); f0 <- ifelse(seq_len(n) %in% enr, .8, .995) * runif(n, .995, 1)
-  a <- sffdr(p, f0, folds = chr, verbose = FALSE)
+  a <- fit_folds(p, f0, chr)
   st <- ns$.cross_setup(p, f0, f0, p_min = min(p))
   fit_121 <- function(f) {                                                   # fold f ranked by the fit's curves
     tr <- chr != f; te <- chr == f; k <- ns$.cross_fold(p, f0, f0, tr, st, p_min = min(p)); cur <- k$cur; pl <- k$pl

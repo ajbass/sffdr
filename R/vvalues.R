@@ -9,12 +9,17 @@
 ## smallest training p-value of a fold, the density is held at its value there
 ## and the ranking falls in proportion to p. Note that vvalues() (no
 ## cross-fitting) is internal and only used in tests.
+##
+## The informative variables are used in a fold only if they improve the
+## held-out log-likelihood of the p-values in the other folds (.check_folds).
+## Otherwise, the functional p-values of the fold are its p-values.
 ## ============================================================================
 
 ## Per fold: refit the tail on the other folds, take the bulk from the one fit,
 ## place the held-out SNPs on the bin curves. pi0_folds: each fold's pi0, and
 ## its surrogate when none is given.
-## folds_run restricts the run to some folds (job arrays); .merge_folds pools.
+## folds_run restricts the run to some folds (job arrays); .merge_folds pools
+## and applies the check.
 #' @importFrom stats approx predict qnorm pnorm dnorm
 #' @noRd
 .sffdr_cross <- function(p, fpi0, surrogate, folds, ncores = 1L, folds_run = NULL, grid_size = 600L, seed = 2026, verbose = TRUE, tail = .1,
@@ -34,11 +39,11 @@
     if (!is.null(pi0_folds)) { F0 <- .fpi0_of_fold(pi0_folds, f, rows = which(ok)); if (own_s) S <- F0 }
     if (own_s && .is_constant(S)) {                    # Constant pi0 in the fold: its SNPs keep their p-values
       fl <- .flat_sffdr(P, S[1L])
-      return(list(idx = which(ok)[!tr], lfdr = fl$lfdr[!tr], v = P[!tr], fx = fl$fx[!tr]))
+      return(list(idx = which(ok)[!tr], lfdr = fl$lfdr[!tr], v = P[!tr], fx = fl$fx[!tr], ll = rep(NA_real_, 3L)))
     }
     k <- .cross_fold(P, F0, S, tr, st, p_min = p_min, grid_size = grid_size, seed = seed, tail = tail, own_s = own_s, ...)
     v <- .v_from_curves(k$rk, c = k$c, p = P[!tr], grp = k$pl$grp)
-    list(idx = which(ok)[!tr], lfdr = k$pl$lfdr, v = v, fx = k$pl$fx)
+    list(idx = which(ok)[!tr], lfdr = k$pl$lfdr, v = v, fx = k$pl$fx, ll = .heldout_loglik(k$cur, P[!tr], k$pl$grp))
   }
   if (verbose) message(sprintf("  Cross-fitting the density: %d folds%s", length(fold_ids), if (ncores > 1L) sprintf(", %d cores", as.integer(ncores)) else ""))
   par <- ncores > 1L && .Platform$OS.type != "windows"            # folds in batches of ncores
@@ -49,6 +54,11 @@
   if (any(bad)) stop(sprintf("fold(s) %s failed", paste(run_ids[bad], collapse = ", ")))
   out <- list(flfdr = rep(NA_real_, n), fpvalues = rep(NA_real_, n), fx = rep(NA_real_, n))
   for (r in res) { out$flfdr[r$idx] <- r$lfdr; out$fpvalues[r$idx] <- r$v; out$fx[r$idx] <- r$fx }
+  # For the check: the held-out log-likelihood of each fold, the fold of each SNP and the mean pi0
+  ll <- matrix(NA_real_, length(fold_ids), 3L, dimnames = list(NULL, c("none", "pi0", "fit")))
+  ll[match(run_ids, fold_ids), ] <- do.call(rbind, lapply(res, `[[`, "ll"))
+  fold <- rep(NA_integer_, n); fold[ok] <- match(FO, fold_ids)
+  out$heldout <- list(ids = fold_ids, run = fold_ids %in% run_ids, ll = ll, fold = fold, pi0 = mean(F0))
   out
 }
 
@@ -87,7 +97,7 @@
   n_bins <- as.integer(max(10, min(1000, floor(length(z) / 1000)))); groups <- as.integer(cut(z, breaks = n_bins, labels = FALSE))
   cnt <- tabulate(groups, n_bins); k <- which(cnt > 0); sm <- rowsum(cbind(z, fpi0), groups, reorder = TRUE)
   list(lfit = lfit, z = z, groups = groups, n_bins = n_bins, p = p, fpi0 = fpi0, scale = attr(lfit, "scale"),
-       bins = list(ids = k, zb = sm[, 1] / cnt[k], W = sm[, 2], pi0b = sm[, 2] / cnt[k]))
+       bins = list(ids = k, zb = sm[, 1] / cnt[k], W = sm[, 2], pi0b = sm[, 2] / cnt[k], n = cnt[k]))
 }
 
 ## nn = "cv": the window among multiples of the default (~5000 fitted rows)
@@ -132,16 +142,65 @@
   as.integer(unname(out))
 }
 
-## Pool the folds. The functional q-values are calculated from the
-## cross-fitted functional p-values (BH if pi0 cannot be estimated)
-.merge_folds <- function(pieces, p) {
+## Pool the folds and apply the check (once every fold has been run). The
+## functional q-values are calculated from the cross-fitted functional
+## p-values (BH if pi0 cannot be estimated)
+.merge_folds <- function(pieces, p, check = TRUE) {
   out <- pieces[[1]]
-  for (pc in pieces[-1]) for (el in c("flfdr", "fpvalues", "fx")) { have <- !is.na(pc[[el]]); out[[el]][have] <- pc[[el]][have] }
+  for (pc in pieces[-1]) {
+    for (el in c("flfdr", "fpvalues", "fx")) { have <- !is.na(pc[[el]]); out[[el]][have] <- pc[[el]][have] }
+    if (is.null(pc$heldout) || is.null(out$heldout)) { out$heldout <- NULL; next }
+    r <- pc$heldout$run; out$heldout$ll[r, ] <- pc$heldout$ll[r, ]; out$heldout$run <- out$heldout$run | r
+  }
+  h <- out$heldout; out$heldout <- NULL
+  if (check && !is.null(h) && all(h$run)) out <- .check_folds(out, h, p)
   ok <- !is.na(out$fpvalues)
   out$fqvalues <- rep(NA_real_, length(p))
   out$fqvalues[ok] <- tryCatch(qvalue::qvalue(out$fpvalues[ok], lfdr.out = FALSE)$qvalues,
                                error = function(e) stats::p.adjust(out$fpvalues[ok], method = "BH"))
   out
+}
+
+## The check: the informative variables are used in a fold only if they improve
+## the held-out log-likelihood summed over the other folds by more than
+## gain_min, with the density that pi0 implies or with the fitted density.
+## Otherwise, the SNPs of the fold keep their p-values, as for a constant
+## functional pi0. Note that gain_min (1.92) is a margin on the predictive
+## gain and not a significance level
+.check_folds <- function(out, h, p, gain_min = stats::qchisq(.95, 1) / 2) {
+  d <- h$ll[, c("pi0", "fit"), drop = FALSE] - h$ll[, "none"]
+  fitted <- is.finite(d[, 1L]) & is.finite(d[, 2L]); d[!fitted, ] <- 0
+  gain <- apply(sweep(-d, 2, colSums(d), "+"), 1, max)          # the other folds
+  used <- fitted & gain > gain_min; gain[!fitted] <- NA_real_
+  off <- which(fitted & !used)
+  if (length(off)) {
+    ok <- which(!is.na(h$fold)); fl <- .flat_sffdr(p[ok], h$pi0); j <- which(h$fold[ok] %in% off); i <- ok[j]
+    out$fpvalues[i] <- p[i]; out$flfdr[i] <- fl$lfdr[j]; out$fx[i] <- fl$fx[j]
+  }
+  out$check <- data.frame(fold = h$ids, gain = gain, used = used)
+  out
+}
+
+## Held-out log-likelihood of a fold's SNPs under three densities: that of all
+## SNPs (no informative variable), the one pi0 implies in each bin
+## (pi0_b + (1 - pi0_b) f1, with the alternative density f1 of all SNPs), and
+## the fitted density of each bin. In the tail (p < 0.023) the density at p is
+## used, and above it the mass above the tail. The densities are those before
+## the running minimum
+.heldout_loglik <- function(cur, p, grp, pt = pnorm(-2)) {
+  s <- pnorm(cur$s_p); G <- length(s); B <- length(cur$ids); xm <- .Machine$double.xmin
+  w <- cur$n / sum(cur$n); fa <- drop(cur$f0 %*% w); p0 <- sum(w * cur$pi0b)
+  none <- matrix(pmax(fa, p0), G, B)
+  pi0 <- if (p0 < 1) outer(pmax(fa - p0, 0) / (1 - p0), 1 - cur$pi0b) + rep(cur$pi0b, each = G) else none
+  sp <- qnorm(pmin(pmax(p, xm), 1)); b <- match(grp, cur$ids); tl <- p < pt
+  idx <- split(which(tl), factor(b[tl], levels = seq_len(B)))
+  vapply(list(none = none, pi0 = pi0, fit = cur$f0), function(fx) {
+    tot <- drop(crossprod(.grid_mass(cur$s_p), fx))
+    mass <- apply(fx, 2, function(f) approx(s, cumsum(c(f[1] * s[1], diff(s) * (f[-1] + f[-G]) / 2)), xout = pt, rule = 2)$y)
+    d <- rep(NA_real_, length(p))
+    for (j in seq_len(B)) if (length(idx[[j]])) d[idx[[j]]] <- approx(cur$s_p, fx[, j], xout = sp[idx[[j]]], rule = 2)$y
+    sum(log(pmax(d[tl] / tot[b[tl]], xm))) + sum(log(pmax(1 - (mass / tot)[b[!tl]], xm)))
+  }, numeric(1))
 }
 
 ## Self-fit v-values from a kept fit (sffdr(keep_fit = TRUE)). Internal: the
@@ -174,16 +233,18 @@ vvalues <- function(object, grid_size = 600L) {
 ## Density and local FDR curves of each surrogate bin on a probit grid of p.
 ## The density at the center of a bin is normalized, the running minimum is
 ## applied, and L_b(p) = min(pi0_b / f_b(p), 1). Below the smallest p-value of
-## the fit, the density is held at its value there.
+## the fit, the density is held at its value there. f0 is the density before
+## the running minimum and n the number of SNPs in each bin (for the check).
 .bin_curves <- function(fit, p_min, grid_size = 600L, bulk = NULL) {
   s_p <- seq(qnorm(max(p_min, .Machine$double.xmin)), qnorm(1 - 1e-4), length.out = grid_size)
   if (is.null(fit$bins)) {
     zb <- tapply(fit$z, fit$groups, mean)
     W <- tapply(fit$fpi0, fit$groups, sum)
     pi0b <- tapply(fit$fpi0, fit$groups, mean)
-    ids <- as.integer(names(zb))
+    ids <- as.integer(names(zb)); nb <- tabulate(fit$groups)[ids]
   } else {
     zb <- fit$bins$zb; W <- fit$bins$W; pi0b <- fit$bins$pi0b; ids <- fit$bins$ids
+    nb <- if (is.null(fit$bins$n)) as.numeric(W) / as.numeric(pi0b) else fit$bins$n
   }
   if (is.null(bulk)) {
     nd <- data.frame(V1 = rep(qnorm(as.numeric(zb)), each = grid_size), V2 = rep(s_p, times = length(zb)))
@@ -204,10 +265,11 @@ vvalues <- function(object, grid_size = 600L) {
   fx <- sweep(fx, 2, area, "/")
   lo <- s_p < qnorm(min(fit$p)); j <- sum(lo) + 1L          # Held below the smallest p of the fit
   if (j > 1L && j <= grid_size) fx[lo, ] <- rep(fx[j, ], each = sum(lo))
+  f0 <- fx
   fx <- apply(fx, 2, cummin)
   L <- sweep(fx, 2, as.numeric(pi0b), FUN = function(f, p0) pmin(p0 / f, 1))
   list(s_p = s_p, fx = fx, lfdr = L, W = as.numeric(W), ids = ids, area = area, pi0b = as.numeric(pi0b),
-       breaks = .surrogate_breaks(fit$z, fit$n_bins))
+       breaks = .surrogate_breaks(fit$z, fit$n_bins), f0 = f0, n = as.numeric(nb))
 }
 
 ## Trapezoid weights for integrating a curve on the probit grid s_p over p
@@ -365,7 +427,7 @@ vvalues <- function(object, grid_size = 600L) {
               scale = if (is.null(attr(lfit, "scale"))) 1 else attr(lfit, "scale"))
   if (!is.null(tail)) {                               # bin centres, null mass, mean pi0
     cnt <- tabulate(groups, n_bins); k <- which(cnt > 0); sm <- rowsum(cbind(z, fpi0), groups, reorder = TRUE)
-    out$bins <- list(ids = k, zb = sm[, 1] / cnt[k], W = sm[, 2], pi0b = sm[, 2] / cnt[k])
+    out$bins <- list(ids = k, zb = sm[, 1] / cnt[k], W = sm[, 2], pi0b = sm[, 2] / cnt[k], n = cnt[k])
   }
   out
 }
