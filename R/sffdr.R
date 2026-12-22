@@ -62,18 +62,10 @@
 #' not integrate to one at the two ends of the surrogate variable, and versions
 #' before 1.3.0 did not apply this normalization.
 #'
-#' Perfect-LD copies:
-#' SNPs with identical p-values are copies of one signal (perfect LD). Each
-#' set of copies contributes one point to the density fit, and the density is
-#' then evaluated for every SNP, so copies do not narrow the effective window
-#' in the tail (which inflated functional p-values below 1e-3 before 1.1.4).
-#' Rounded p-values tie between unrelated SNPs too, almost only in the bulk
-#' of the distribution where values are dense per significant digit, and
-#' collapsing those would distort the density; so identical p-values count as
-#' copies only when they are at least half as common below p = 0.023 as above
-#' it, which holds for LD copies and fails for rounding. The window itself
-#' spans about 5,000 of the rows the density is fitted on; see
-#' \code{\link{kernelEstimator}}.
+#' LD and the density:
+#' Without \code{folds}, the tests are assumed to be independent. The window
+#' of the density estimator spans about 5,000 of the rows the density is
+#' fitted on; see \code{\link{kernelEstimator}}.
 #'
 #' Interpretation note: Functional p-values reflect the global ranking of all
 #' SNPs by the functional local FDR. A SNP with a small functional p-value but
@@ -354,19 +346,6 @@ sffdr <- function(
   # Rank-transform surrogate to percentile scale
   z <- rank(surrogate_var, ties.method = "random") / n_valid
 
-  # Perfect-LD copies (SNPs with identical p-values) carry one point each in
-  # the density fit; the density is then evaluated for every SNP. Ties that
-  # come from rounded p-values are left alone (see .ld_copies).
-  copies <- .ld_copies(p_valid)
-  if (verbose && any(copies)) {
-    message(sprintf(
-      "  %d SNPs share their p-value with another SNP (%d below p = 0.023); the density is fitted on %d distinct rows...",
-      sum(copies),
-      sum(copies & p_valid < pnorm(-2)),
-      n_valid - sum(copies)
-    ))
-  }
-
   # Fit joint density
   if (verbose) {
     message("  Fitting kernel density...")
@@ -374,7 +353,7 @@ sffdr <- function(
 
   xp <- cbind(z, p_valid)
   kd <- kernelEstimator(
-    x = if (any(copies)) xp[!copies, , drop = FALSE] else xp,
+    x = xp,
     eval.points = xp,
     nn = nn,
     epsilon = epsilon,
@@ -509,28 +488,6 @@ sffdr <- function(
   structure(out, class = "sffdr")
 }
 
-## SNPs whose p-value is shared with an earlier SNP: perfect-LD copies, which
-## tie as often in the tail (p < 0.023, the rows the density is fitted on
-## without downsampling) as in the bulk. Rounded p-values tie between
-## unrelated SNPs, almost only in the bulk where values are dense per digit;
-## collapsing those would move mass out of the bulk and onto other SNPs'
-## surrogate values, so when ties are less than half as common in the tail as
-## in the bulk nothing is collapsed.
-.ld_copies <- function(p) {
-  dup <- duplicated(p)
-  if (!any(dup)) {
-    return(dup)
-  }
-  tied <- dup | duplicated(p, fromLast = TRUE)
-  tail <- p < pnorm(-2)
-  if (sum(tied & tail) < 20 || sum(tied) > 20 * sum(tied & !dup)) {
-    return(rep(FALSE, length(p)))                     # nothing to gain / coarse rounding
-  }
-  if (sum(!tail) >= 100 && mean(tied[tail]) < 0.5 * mean(tied[!tail])) {
-    return(rep(FALSE, length(p)))                     # ties by rounding
-  }
-  dup
-}
 
 #' @importFrom qvalue qvalue pi0est
 #' @importFrom locfit locfit lp rbox

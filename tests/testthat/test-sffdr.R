@@ -284,30 +284,30 @@ test_that("plot.sffdr runs with missing values", {
   expect_s3_class(pl, "ggplot")
 })
 
-test_that("identical p-values are perfect-LD copies unless the p-values are rounded", {
+test_that("rounded p-values do not change the density fit", {
   set.seed(13)
-  u <- c(runif(4000), 10^-runif(1000, 1.7, 8))
-  p <- rep(u, each = 4)
-  copies <- sffdr:::.ld_copies(p)
-  expect_equal(sum(copies), 15000)
-  expect_false(any(copies[!duplicated(p)]))
-  # rounded p-values tie almost only in the bulk: not copies
-  p_r <- signif(c(runif(100000), 10^-runif(5000, 1.7, 8)), 4)
-  expect_gt(sum(duplicated(p_r)), 1000)
-  expect_false(any(sffdr:::.ld_copies(p_r)))
-  expect_false(any(sffdr:::.ld_copies(round(runif(50000), 3))))
-  # full precision without ties: nothing to collapse
-  expect_false(any(sffdr:::.ld_copies(u)))
+  n <- 30000
+  alt <- runif(n) < 0.03
+  p <- 2 * pnorm(-abs(rnorm(n, 0, ifelse(alt, 3, 1))))
+  fpi0 <- runif(n, 0.9, 0.99)
+  # 3 significant digits: ties between unrelated SNPs, mostly in the bulk
+  p_r <- signif(p, 3)
+  expect_gt(mean(duplicated(p_r)), 0.9)
+  res <- sffdr(p, fpi0, verbose = FALSE)
+  res_r <- sffdr(p_r, fpi0, verbose = FALSE)
+  k <- p < 0.01
+  expect_lt(abs(mean(res_r$flfdr[k]) - mean(res$flfdr[k])), 0.03)
+  expect_lt(abs(mean(res_r$fpvalues < 1e-3) / mean(res$fpvalues < 1e-3) - 1), 0.1)
 })
 
-test_that("sffdr fits the density on one point per set of perfect-LD copies", {
+test_that("perfect-LD copies stay in the density fit and share their local FDR", {
   set.seed(14)
   nb <- 10000
   b <- 5
   u <- c(runif(nb - 500), 10^-runif(500, 2, 8))
   p <- rep(u, each = b)
   fpi0 <- rep(runif(nb, 0.8, 0.95), each = b)
-  expect_message(res <- sffdr(p, fpi0), "share their p-value")
+  expect_no_message(res <- sffdr(p, fpi0, verbose = FALSE))
   expect_true(all(is.finite(res$fpvalues)))
   # copies of one SNP get (near) identical local FDRs
   expect_lt(max(abs(res$flfdr[seq(1, nb * b, b)] - res$flfdr[seq(2, nb * b, b)])), 0.05)

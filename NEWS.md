@@ -1,3 +1,10 @@
+# sffdr 1.3.3
+
+* Fixed the density fit in `sffdr()` for rounded p-values. Previously, SNPs
+  with identical p-values could be removed from the fit as perfect-LD copies,
+  and the functional local FDR was underestimated (as were the functional
+  p-values without `folds`). All SNPs are now used.
+
 # sffdr 1.3.2
 
 * Fixed `sffdr(folds = )` when the informative variables are uninformative. In

@@ -66,7 +66,7 @@
 .cross_setup <- function(P, F0, S, p_min, grid_size = 600L, seed = 2026, tail = .1, epsilon = .Machine$double.xmin, ...) {
   bulk <- .bulk_curves(.fit_surface(P, F0, S, seed = seed, epsilon = epsilon, ...), p_min = p_min, grid_size = grid_size, tail = tail)
   o <- if (is.null(seed)) order(S, runif(length(S))) else withr::with_seed(seed, order(S, runif(length(S))))
-  list(bulk = bulk, o = o, s2 = qnorm(pmin(pmax(P, epsilon), 1 - 1e-4)), copies = .ld_copies(P))
+  list(bulk = bulk, o = o, s2 = qnorm(pmin(pmax(P, epsilon), 1 - 1e-4)))
 }
 
 ## One fold (tr: training SNPs). own_s: S is the fold's own surrogate, ranked
@@ -76,7 +76,7 @@
   n_tr <- sum(tr)
   if (own_s) z <- rank(S[tr], ties.method = "random") / n_tr
   else { pos <- integer(length(tr)); pos[st$o] <- cumsum(tr[st$o]); z <- pos[tr] / n_tr }     # running rank
-  fit <- .fit_tail(P[tr], F0[tr], z, st$s2[tr], st$copies[tr], seed = seed, epsilon = epsilon, tail = tail, ...)
+  fit <- .fit_tail(P[tr], F0[tr], z, st$s2[tr], seed = seed, epsilon = epsilon, tail = tail, ...)
   cur <- .bin_curves(fit, p_min = p_min, grid_size = grid_size, bulk = st$bulk)
   if (own_s) { fit$surrogate <- S[tr]; pl <- .place_on_fit(fit, cur, p_new = P[!tr], fpi0_new = F0[!tr], surrogate_new = S[!tr]) }
   else pl <- .place_on_fit(fit, cur, p_new = P[!tr], fpi0_new = F0[!tr], z_new = pos[!tr] / n_tr)
@@ -85,10 +85,10 @@
 }
 
 ## A fold's tail fit (rows drawn as in kernelEstimator) and its bins
-.fit_tail <- function(p, fpi0, z, s2, copies, seed = 2026, nn = NULL, epsilon = .Machine$double.xmin, tail = .1, target_null = 1e5,
+.fit_tail <- function(p, fpi0, z, s2, seed = 2026, nn = NULL, epsilon = .Machine$double.xmin, tail = .1, target_null = 1e5,
                       maxit = 200, maxk = 5000, ...) {
   if (!is.null(seed)) withr::local_seed(seed)
-  tl <- which(!copies & s2 < -2); nl <- which(!copies & s2 >= -2); bl <- if (length(nl) > target_null) sample(nl, target_null) else nl
+  tl <- which(s2 < -2); nl <- which(s2 >= -2); bl <- if (length(nl) > target_null) sample(nl, target_null) else nl
   rows <- c(tl, bl)
   ts <- cbind(qnorm(pmin(pmax(z[rows], epsilon), 1 - 1e-4)), s2[rows] + runif(length(rows), -1e-6, 1e-6))
   lfit <- fit_bivariate_density(ts, tail_threshold = -2, target_null = length(bl), nn = nn, maxit = maxit, maxk = maxk,
@@ -409,16 +409,15 @@ vvalues <- function(object, grid_size = 600L) {
 }
 
 ## Fit-only surface for a training fold: the steps of sffdr() up to the kernel fit (seed, surrogate ranks with random
-## ties, perfect-LD copies, the fit on the tail and the downsampled nulls), the surrogate bins and nothing evaluated on
+## ties, the fit on the tail and the downsampled nulls), the surrogate bins and nothing evaluated on
 ## the training SNPs. Same RNG order as sffdr(), so the fit is the one sffdr(keep_fit = TRUE) would keep. With tail,
 ## only the surface below it is fitted.
 .fit_surface <- function(p, fpi0, surrogate = fpi0, seed = 2026, nn = NULL, epsilon = .Machine$double.xmin, tail = NULL, z = NULL, ...) {
   if (!is.null(seed)) withr::local_seed(seed)
   n <- length(p)
   if (is.null(z)) z <- rank(surrogate, ties.method = "random") / n
-  copies <- .ld_copies(p)
   xp <- cbind(z, p)
-  kd <- kernelEstimator(x = if (any(copies)) xp[!copies, , drop = FALSE] else xp, eval.points = xp[1:2, , drop = FALSE],
+  kd <- kernelEstimator(x = xp, eval.points = xp[1:2, , drop = FALSE],
                         nn = nn, epsilon = epsilon, weights = NULL, verbose = FALSE, tail_box = if (!is.null(tail)) qnorm(tail), ...)
   n_bins <- as.integer(max(10, min(1000, floor(n / 1000))))
   groups <- as.integer(cut(z, breaks = n_bins, labels = FALSE))

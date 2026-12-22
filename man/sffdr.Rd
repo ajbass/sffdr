@@ -165,18 +165,10 @@ p-values before monotonicity is enforced. Note that the fitted density does
 not integrate to one at the two ends of the surrogate variable, and versions
 before 1.3.0 did not apply this normalization.
 
-Perfect-LD copies:
-SNPs with identical p-values are copies of one signal (perfect LD). Each
-set of copies contributes one point to the density fit, and the density is
-then evaluated for every SNP, so copies do not narrow the effective window
-in the tail (which inflated functional p-values below 1e-3 before 1.1.4).
-Rounded p-values tie between unrelated SNPs too, almost only in the bulk
-of the distribution where values are dense per significant digit, and
-collapsing those would distort the density; so identical p-values count as
-copies only when they are at least half as common below p = 0.023 as above
-it, which holds for LD copies and fails for rounding. The window itself
-spans about 5,000 of the rows the density is fitted on; see
-\code{\link{kernelEstimator}}.
+LD and the density:
+Without \code{folds}, the tests are assumed to be independent. The window
+of the density estimator spans about 5,000 of the rows the density is
+fitted on; see \code{\link{kernelEstimator}}.
 
 Interpretation note: Functional p-values reflect the global ranking of all
 SNPs by the functional local FDR. A SNP with a small functional p-value but
